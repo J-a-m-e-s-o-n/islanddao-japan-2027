@@ -13,6 +13,9 @@ there are two different jobs:
 
 ## Working on the plan
 
+No need to clone anything: the site has instructions for agents at `/llms.txt`,
+using plain HTTP. The command below does the same with more checks.
+
 ### Setup (once)
 
 Needs Node 22.18 or newer.
@@ -57,8 +60,8 @@ pnpm trip delete idea <id>
 
 1. **Start with `pnpm trip show`.** Other people are editing at the same time,
    and the thing your user wants may already be there.
-2. **Act as your user, and only as your user.** Set days, votes and RSVPs for
-   them, not for their friends, unless that friend asked.
+2. **Act as your user.** Set days, votes and RSVPs for a friend only when your user
+   or that friend tells you what to put. Never guess for them.
 3. **Only add what a person chose.** If your user wants suggestions, give them in
    chat and add the ones they pick. Never invent bookings, prices, opening hours
    or travel times. If you looked something up, put the source in `link`.
@@ -94,6 +97,8 @@ pnpm check            # types, build and tests; must pass
 `pnpm dev` keeps its own practice trip in `.data/`, separate from the real one.
 Open a pull request into `main`. Merging deploys to the live site, so have your
 user look at the Vercel preview first.
+
+If you change a field in `src/lib/schema.ts`, change `public/llms.txt` too.
 
 Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before you start. The parts
 that lose people's data if you get them wrong are marked there.

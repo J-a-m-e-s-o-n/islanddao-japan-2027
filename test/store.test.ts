@@ -49,6 +49,26 @@ for (const [name, make] of stores) {
       assert.ok(c.every((x) => x.text.endsWith('🍜')));
     });
 
+    it('refuses the same thing twice, and says which one is there', async () => {
+      const s = await seeded();
+      await assert.rejects(save(s, 'person', 'kai-2', { name: ' KAI ', line: 2 }, 'sam'), refuses(409, /id kai\)/));
+      await assert.rejects(save(s, 'person', 'sam', { name: 'Kai' }, 'sam'), refuses(409, /initial/));
+      await save(s, 'person', 'kai-b', { name: 'Kai B', line: 2 }, 'sam');
+      const flat = { name: 'Flat', from: '2027-03-01', to: '2027-03-05' };
+      await save(s, 'stay', 'flat', flat, 'sam');
+      await assert.rejects(save(s, 'stay', 'flat-2', flat, 'kai'), refuses(409, /id flat\)/));
+      await save(s, 'stay', 'flat-3', { ...flat, from: '2027-03-05', to: '2027-03-09' }, 'kai');
+      const flight = { person: 'sam', direction: 'arrive', date: '2027-03-01', text: 'Flight' };
+      await save(s, 'travel', 't1', flight, 'sam');
+      await assert.rejects(save(s, 'travel', 't2', { ...flight, text: 'Other words' }, 'sam'), refuses(409, /id t1/));
+      await assert.rejects(save(s, 'idea', 'ramen-2', { title: 'ramen', category: 'food' }, 'kai'), refuses(409, /id ramen\)/));
+      // Repeating a save with the same id is a retry, not a duplicate.
+      await save(s, 'stay', 'flat', flat, 'sam');
+      // Once it's deleted, the name is free.
+      await remove(s, 'stay', 'flat', 'sam');
+      await save(s, 'stay', 'flat-4', flat, 'kai');
+    });
+
     it('clears a field with null and refuses bad input', async () => {
       const s = await seeded();
       await save(s, 'idea', 'ramen', { area: 'X' }, 'sam');

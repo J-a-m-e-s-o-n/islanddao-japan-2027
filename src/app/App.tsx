@@ -149,7 +149,9 @@ function WhoAreYou() {
   return (
     <main className="gate">
       <div className="gate-card">
-        <h1>Who are you?</h1>
+        <p className="gate-kicker">IslandDAO · 1–19 March 2027</p>
+        <h1>Tokyo, together</h1>
+        <h2>Who are you?</h2>
         {removed && (
           <p className="quiet">
             {(removed as { name: string }).name} was taken off the trip.{' '}

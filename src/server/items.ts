@@ -57,6 +57,21 @@ function needs(kind: Kind, d: Record<string, any>, id: string): string[] {
   return out;
 }
 
+/**
+ * What makes two items the same thing entered twice. Agents often add what's
+ * already there, and two people with one name can't be told apart.
+ */
+function sameness(kind: Kind, d: Record<string, any>): string | null {
+  const parts: Partial<Record<Kind, unknown[]>> = {
+    person: [d.name],
+    stay: [d.name, d.from, d.to],
+    travel: [d.person, d.direction, d.date, d.time],
+    idea: [d.title, d.date],
+  };
+  const p = parts[kind];
+  return p ? JSON.stringify(p.map((x) => String(x ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim())) : null;
+}
+
 export async function readAll(store: Store): Promise<Item[]> {
   return [...(await store.all()).values()].map((raw) => JSON.parse(raw) as Item);
 }
@@ -121,6 +136,18 @@ export async function save(
       // may name them. Only other new links need the person to be on the trip.
       if (target && (before.has(ref) || kind === 'expense')) continue;
       if (!target || JSON.parse(target).deletedAt) throw new Refused(400, `${ref.replace(':', ' ')} doesn't exist.`);
+    }
+
+    // Only for new things and new names: an old pair must stay editable.
+    const same = sameness(kind, valid);
+    if (same && (!cur || (kind === 'person' && same !== sameness(kind, cur)))) {
+      for (const r of all.values()) {
+        const other = JSON.parse(r);
+        if (other.kind !== kind || other.id === id || other.deletedAt || sameness(kind, other) !== same) continue;
+        throw new Refused(409, kind === 'person'
+          ? `${other.name} is already on the trip (id ${other.id}). If that's somebody else, add an initial.`
+          : `${label(other)} is already there (id ${other.id}). Change that one instead.`);
+      }
     }
 
     const now = new Date().toISOString();
