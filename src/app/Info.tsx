@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { long } from '../lib/dates.ts';
 import { LINES, type Item, type Kind } from '../lib/schema.ts';
 import { api, changed, type ApiError, type Change } from './client.ts';
-import { Badge, Badges, Field, Linked, PersonSelect, read, SaveForm, Sheet, useFormId, usePeople, useTrip } from './ui.tsx';
+import { Badge, Field, Linked, PersonSelect, read, SaveForm, Sheet, useFormId, usePeople, useTrip } from './ui.tsx';
 
 type Editing = { kind: 'travel' | 'stay' | 'note' | 'person'; id?: string } | null;
 
@@ -36,20 +36,6 @@ export default function Info() {
           </ul>
           {trip.travel.length === 0 && <p className="quiet">No flights or trains yet. Adding yours helps people plan the first and last days.</p>}
           <button type="button" className="btn" onClick={() => setEditing({ kind: 'travel' })}>Add travel</button>
-        </section>
-
-        <section className="panel">
-          <h2>Where we're staying</h2>
-          <ul className="plain">
-            {trip.stay.slice().sort((a, b) => a.from.localeCompare(b.from)).map((s) => (
-              <li key={s.id} className="line-item">
-                <span><b>{s.link ? <a href={s.link} target="_blank" rel="noopener noreferrer">{s.name}</a> : s.name}</b><small>{[s.area, `${long(s.from)} to ${long(s.to)}`].filter(Boolean).join(' · ')}</small>{s.notes && <small><Linked text={s.notes} /></small>}{s.people && <Badges ids={s.people} />}</span>
-                <button type="button" className="linkish" aria-label={`Edit ${s.name}`} onClick={() => setEditing({ kind: 'stay', id: s.id })}>Edit</button>
-              </li>
-            ))}
-          </ul>
-          {trip.stay.length === 0 && <p className="quiet">Nowhere booked yet.</p>}
-          <button type="button" className="btn" onClick={() => setEditing({ kind: 'stay' })}>Add a place to stay</button>
         </section>
 
         <section className="panel">
@@ -177,7 +163,7 @@ function NewPassword({ onDone }: { onDone: () => void }) {
   );
 }
 
-function Editor({ kind, id, onDone, put, del }: NonNullable<Editing> & { onDone: () => void } & Pick<ReturnType<typeof useTrip>, 'put' | 'del'>) {
+export function Editor({ kind, id, onDone, put, del }: NonNullable<Editing> & { onDone: () => void } & Pick<ReturnType<typeof useTrip>, 'put' | 'del'>) {
   const { trip, me, setToast } = useTrip();
   // As it was when the form opened, whatever friends do to it meanwhile.
   const [cur] = useState(() => (trip[kind] as Item[]).find((i) => i.id === id) as any);
@@ -226,7 +212,7 @@ function Editor({ kind, id, onDone, put, del }: NonNullable<Editing> & { onDone:
             </div>
             <Field label="Area or address"><input name="area" maxLength={120} defaultValue={cur?.area} /></Field>
             <Field label="Link"><input type="url" name="link" placeholder="https://" defaultValue={cur?.link} /></Field>
-            <fieldset className="field"><legend className="field-label">Who's staying</legend><div className="checks">{trip.person.map((p) => <label key={p.id}><input type="checkbox" name="people" value={p.id} defaultChecked={cur ? cur.people?.includes(p.id) : true} /><span>{p.name}</span></label>)}</div></fieldset>
+            <fieldset className="field"><legend className="field-label">Who's staying</legend><div className="checks">{trip.person.map((p) => <label key={p.id}><input type="checkbox" name="people" value={p.id} defaultChecked={cur ? cur.people?.includes(p.id) : p.id === me} /><span>{p.name}</span></label>)}</div></fieldset>
             <Field label="Notes" hint="Everyone on the trip can read this. Keep door codes in the group chat."><textarea name="notes" rows={3} maxLength={1000} defaultValue={cur?.notes} /></Field>
           </>
         )}

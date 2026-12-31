@@ -3,11 +3,11 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { LINES } from '../lib/schema.ts';
 import { newId, type TripData } from './client.ts';
 
-export type View = 'home' | 'days' | 'ideas' | 'plan' | 'todos' | 'money' | 'info';
+export type View = 'home' | 'days' | 'ideas' | 'stays' | 'plan' | 'todos' | 'money' | 'info';
 
 interface Ctx extends TripData {
   today: string;
-  /** A page, `vote`, `stays`, or `plan/<idea>`. */
+  /** A page, `vote`, or `plan/<idea>`. */
   go: (to: string) => void;
   openIdea: (id: string) => void;
   /** Open sheets. A message has to be drawn inside the top one to be seen. */

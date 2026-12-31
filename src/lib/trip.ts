@@ -485,7 +485,7 @@ export function todoState(trip: Trip, todo: Item<'todo'>) {
 export interface Nudge {
   key: string;
   text: string;
-  /** Where to go: a page's address, `vote`, `stays`, or `plan/<idea>` to open one. */
+  /** Where to go: a page's address, `vote`, or `plan/<idea>` to open one. */
   to: string;
   urgent?: boolean;
 }
@@ -530,8 +530,10 @@ export function nudges(trip: Trip, me: string, today: string): Nudge[] {
       to: 'info',
     });
   }
-  const votes = toVote(trip, me, today);
+  const votes = toVote(trip, me, today).filter((i) => i.category !== 'stay');
   if (votes.length) out.push({ key: 'vote', text: `Vote on ${n(votes.length, 'idea', 'ideas')}`, to: 'vote' });
+  const beds = toVote(trip, me, today).length - votes.length;
+  if (beds) out.push({ key: 'vote-stay', text: `Vote on ${n(beds, 'place', 'places')} to stay`, to: 'stays' });
   const unsure = ahead
     .filter((i) => i.date && i.category !== 'event' && going(trip, i).unsure.includes(me) && !votes.includes(i))
     .sort((a, b) => a.date!.localeCompare(b.date!));

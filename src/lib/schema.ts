@@ -32,10 +32,11 @@ const link = z
   .refine((s) => /^https?:\/\//i.test(s), 'must start with http:// or https://');
 
 export const CATEGORIES = [
-  { key: 'food', label: 'Food', glyph: '🍜' },
+  { key: 'food', label: 'Restaurants', glyph: '🍜' },
   { key: 'drinks', label: 'Drinks', glyph: '🍶' },
   { key: 'coffee', label: 'Coffee', glyph: '☕️' },
-  { key: 'sight', label: 'Sights', glyph: '⛩️' },
+  { key: 'shrine', label: 'Shrines & temples', glyph: '⛩️' },
+  { key: 'sight', label: 'Sights', glyph: '🗼' },
   { key: 'activity', label: 'Things to do', glyph: '🎟️' },
   { key: 'daytrip', label: 'Day trips', glyph: '🚄' },
   { key: 'shop', label: 'Shops', glyph: '🛍️' },

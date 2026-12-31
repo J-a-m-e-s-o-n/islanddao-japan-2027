@@ -8,6 +8,7 @@ import Ideas, { IdeaSheet } from './Ideas.tsx';
 import Info, { PersonFields } from './Info.tsx';
 import Money from './Money.tsx';
 import Plan from './Plan.tsx';
+import Stays from './Stays.tsx';
 import Todos from './Todos.tsx';
 import { Field, Message, SaveForm, TripContext, useTrip, type View } from './ui.tsx';
 
@@ -15,6 +16,7 @@ const VIEWS: { key: View; label: string; page: () => React.ReactNode }[] = [
   { key: 'home', label: 'Home', page: Home },
   { key: 'days', label: 'Days', page: Days },
   { key: 'ideas', label: 'Ideas', page: Ideas },
+  { key: 'stays', label: 'Stays', page: Stays },
   { key: 'plan', label: 'Plan', page: Plan },
   { key: 'todos', label: 'To-do', page: Todos },
   { key: 'money', label: 'Money', page: Money },
@@ -22,11 +24,11 @@ const VIEWS: { key: View; label: string; page: () => React.ReactNode }[] = [
 ];
 /**
  * #ideas, or #ideas/some-id with an idea open, so both can be linked to.
- * #vote is Ideas showing only what you haven't voted on, #stays the places to stay.
+ * #vote is Ideas showing only what you haven't voted on.
  */
 const parse = (): { view: View; idea: string | null } => {
   const [v, idea] = location.hash.slice(1).split('/');
-  if (v === 'vote' || v === 'stays') return { view: 'ideas', idea: null };
+  if (v === 'vote') return { view: 'ideas', idea: null };
   return { view: VIEWS.find((x) => x.key === v)?.key ?? 'home', idea: idea || null };
 };
 

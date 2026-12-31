@@ -110,7 +110,7 @@ export default function Home() {
           )}
           <p className="btns">
             <button type="button" className="btn" onClick={() => go('stays')}>{places ? `See ${places} ${places === 1 ? 'suggestion' : 'suggestions'}` : 'Find a place together'}</button>
-            <button type="button" className="btn btn-quiet" onClick={() => go('info')}>{stays.length ? 'Add or change a booking' : "I've booked one"}</button>
+            <button type="button" className="btn btn-quiet" onClick={() => go('stays')}>{stays.length ? 'Add or change a booking' : "I've booked one"}</button>
           </p>
         </section>
 

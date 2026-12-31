@@ -77,7 +77,7 @@ travel   person, direction (arrive or leave), date, time?, text (e.g. "Flight 7
 stay     Airbnbs and hotels that are booked. name, area? (or address), from (check-in day), to
          (check-out day), people? [person ids; nobody named = everyone], link?, notes? (check-in time)
 idea     Restaurants, sights, day trips, anything to do. title, category (food,
-         drinks, coffee, sight, activity, daytrip, shop, event or stay), area?, link?,
+         drinks, coffee, shrine, sight, activity, daytrip, shop, event or stay), area?, link?,
          notes?, cost? (1 cheap to 4 splurge), slot? (morning, afternoon, evening
          or late), closed? [weekdays it's shut, 0 = Sunday], needsBooking?,
          bookBy? (deadline).

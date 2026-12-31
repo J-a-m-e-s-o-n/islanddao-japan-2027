@@ -19,7 +19,7 @@ const FAST = 0.5;
 const TWICE = 350;
 
 /** `more` is how many are waiting that a filter is hiding. */
-export function Deck({ list, more }: { list: Idea[]; more: number }) {
+export function Deck({ list, more = 0, stays }: { list: Idea[]; more?: number; stays?: boolean }) {
   const { trip, me, put, del, openIdea, sheets, offline } = useTrip();
   const names = useNames();
   /** Votes made here, oldest first, so they can be taken back one by one. */
@@ -122,7 +122,7 @@ export function Deck({ list, more }: { list: Idea[]; more: number }) {
         ) : (
           <div className="card card-done">
             <h2 ref={end} tabIndex={-1}>{more ? "That's all of this kind" : "That's all of them"}</h2>
-            <p className="quiet">{more ? `${more} more to swipe under “All kinds”.` : 'New ideas turn up here when someone adds one.'}</p>
+            <p className="quiet">{more ? `${more} more to swipe under “All”.` : `New ${stays ? 'places' : 'ideas'} turn up here when someone adds one.`}</p>
           </div>
         )}
         {leaving && (
@@ -151,7 +151,7 @@ export function Deck({ list, more }: { list: Idea[]; more: number }) {
         {top && <button type="button" className="btn btn-go" onClick={() => vote('want')}>Keen<span aria-hidden="true">→</span></button>}
       </div>
 
-      {!top && both.length > 0 && (
+      {!top && !stays && both.length > 0 && (
         <section className="panel">
           <h2>Matches without a day yet</h2>
           <ul className="fits">

@@ -1,11 +1,14 @@
-/** Finding somewhere to stay together: who's in, and the places to choose from. */
+/** Where everyone's staying, and finding a place together for whoever wants to. */
+import { useState } from 'react';
 import { addDays, long, runs } from '../lib/dates.ts';
 import type { Item } from '../lib/schema.ts';
-import { bookingOf, hasSetDays, photosOf, score, sharers, stayFit, votesFor } from '../lib/trip.ts';
+import { bookingOf, hasSetDays, photosOf, score, sharers, stayFit, toVote, votesFor } from '../lib/trip.ts';
 import type { Change } from './client.ts';
-import { facts, VoteRow } from './Ideas.tsx';
+import { facts, IdeaForm, VoteRow } from './Ideas.tsx';
+import { Editor } from './Info.tsx';
 import { Photo } from './Photos.tsx';
-import { Badge, Field, read, SaveForm, useNames, usePeople, useTrip, yen } from './ui.tsx';
+import { Deck } from './Swipe.tsx';
+import { Badge, Badges, Field, Linked, read, SaveForm, Sheet, useNames, usePeople, useTrip, yen } from './ui.tsx';
 
 type Idea = Item<'idea'>;
 
@@ -26,70 +29,111 @@ function OptIn() {
   );
 }
 
-export default function Stays({ onAdd }: { onAdd: () => void }) {
-  const { trip, today, openIdea, go } = useTrip();
+export default function Stays() {
+  const { trip, me, today, put, del } = useTrip();
   const { name } = usePeople();
   const names = useNames();
+  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<{ id?: string } | null>(null);
+  const [swiping, setSwiping] = useState(false);
+  const mine = trip.person.find((p) => p.id === me)?.sharing;
   const inOnIt = sharers(trip, today);
   const sorted = trip.person.filter((p) => p.sharing === false).map((p) => p.id);
   const unsaid = trip.person.filter((p) => p.sharing === undefined).map((p) => p.id);
   const nights = [...new Set(inOnIt.flatMap((p) => p.nights))].sort();
   const places = trip.idea
-    .filter((i) => i.category === 'stay')
-    .sort((a, b) => Number(!!bookingOf(trip, b.id)) - Number(!!bookingOf(trip, a.id)) || score(trip, b.id) - score(trip, a.id) || b.createdAt.localeCompare(a.createdAt));
+    .filter((i) => i.category === 'stay' && !bookingOf(trip, i.id))
+    .sort((a, b) => score(trip, b.id) - score(trip, a.id) || b.createdAt.localeCompare(a.createdAt));
+  const waiting = toVote(trip, me!, today).filter((i) => i.category === 'stay');
+
+  const list = places.length === 0 ? (
+    <p className="empty">Nothing suggested yet. Found a place you like? Add its link, dates and price, and everyone sharing can vote.</p>
+  ) : (
+    <ul className="ideas">{places.map((i) => <Place key={i.id} idea={i} />)}</ul>
+  );
 
   return (
     <>
-      <section className="panel">
-        <h2>Who's sharing?</h2>
-        <p className="quiet">For anyone without a place yet. If you're in, you vote on the places below and count towards the split.</p>
-        <OptIn />
-        {inOnIt.length > 0 && (
+      <header className="page-head"><h1>Stays</h1></header>
+      <div className="cols">
+        <section className="panel">
+          <h2>Where we're staying</h2>
           <ul className="plain">
-            {inOnIt.map((p) => (
-              <li key={p.id} className="line-item">
-                <Badge id={p.id} />
-                <span>{name(p.id)}<small>{p.nights.length ? `Needs ${runs(p.nights)} (${p.nights.length} ${p.nights.length === 1 ? 'night' : 'nights'})` : hasSetDays(trip, p.id) ? 'Has a bed every night' : "Hasn't set their days yet"}</small></span>
+            {trip.stay.slice().sort((a, b) => a.from.localeCompare(b.from)).map((s) => (
+              <li key={s.id} className="line-item">
+                <span><b>{s.link ? <a href={s.link} target="_blank" rel="noopener noreferrer">{s.name}</a> : s.name}</b><small>{[s.area, `${long(s.from)} to ${long(s.to)}`].filter(Boolean).join(' · ')}</small>{s.notes && <small><Linked text={s.notes} /></small>}{s.people && <Badges ids={s.people} />}</span>
+                <button type="button" className="linkish" aria-label={`Edit ${s.name}`} onClick={() => setEditing({ id: s.id })}>Edit</button>
               </li>
             ))}
           </ul>
-        )}
-        {sorted.length > 0 && <p className="quiet">Sorted already: {names(sorted)}.</p>}
-        {unsaid.length > 0 && <p className="quiet">Haven't said: {names(unsaid)}.</p>}
-        {nights.length > 0 && (
-          <p><a href={search(inOnIt.filter((p) => p.nights.length).length, nights, addDays(nights.at(-1)!, 1))} target="_blank" rel="noopener noreferrer">Search Airbnb for these nights</a></p>
-        )}
-      </section>
+          {trip.stay.length === 0 && <p className="quiet">Nowhere booked yet. If you have a place, add it so everyone knows where to meet.</p>}
+          <button type="button" className="btn" onClick={() => setEditing({})}>Add a booked place</button>
+        </section>
 
-      {places.length === 0 ? (
-        <p className="empty">No places yet. Found one you like? Add its link, dates and price, and everyone sharing can vote. <button type="button" className="linkish" onClick={onAdd}>Add a place</button></p>
+        <section className="panel">
+          <h2>Want to share a place?</h2>
+          <p className="quiet">{mine === false ? "You're sorted, so you won't be asked about places or beds." : 'For anyone without one yet. If you\'re in, you vote on the suggestions and count towards the split.'}</p>
+          <OptIn />
+          {inOnIt.length > 0 && (
+            <ul className="plain">
+              {inOnIt.map((p) => (
+                <li key={p.id} className="line-item">
+                  <Badge id={p.id} />
+                  <span>{name(p.id)}<small>{p.nights.length ? `Needs ${runs(p.nights)} (${p.nights.length} ${p.nights.length === 1 ? 'night' : 'nights'})` : hasSetDays(trip, p.id) ? 'Has a bed every night' : "Hasn't set their days yet"}</small></span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {sorted.length > 0 && <p className="quiet">Sorted already: {names(sorted)}.</p>}
+          {unsaid.length > 0 && <p className="quiet">Haven't said: {names(unsaid)}.</p>}
+          {nights.length > 0 && mine !== false && (
+            <p><a href={search(inOnIt.filter((p) => p.nights.length).length, nights, addDays(nights.at(-1)!, 1))} target="_blank" rel="noopener noreferrer">Search Airbnb for these nights</a></p>
+          )}
+        </section>
+      </div>
+
+      {mine === false ? (
+        places.length > 0 && <details className="others"><summary>Places the others are looking at ({places.length})</summary>{list}</details>
       ) : (
-        <ul className="ideas">
-          {places.map((i) => {
-            const booked = bookingOf(trip, i.id);
-            const photo = photosOf(trip, i.id)[0];
-            return (
-              <li key={i.id} className="idea">
-                <button type="button" className="idea-open" onClick={() => openIdea(i.id)}>
-                  <span className="glyph" aria-hidden="true">🏠{photo && <Photo src={photo.src} lazy />}</span>
-                  <span><b>{i.title}</b><small>{facts(i) || 'No dates or price yet'}</small><Fit idea={i} /></span>
-                  {booked && <em className="tag tag-ok">Booked</em>}
-                </button>
-                {!booked && <VoteRow idea={i} />}
-              </li>
-            );
-          })}
-        </ul>
+        <>
+          <header className="page-head ideas-head">
+            <h2>Suggestions</h2>
+            <button type="button" className="btn btn-go" onClick={() => setAdding(true)}>Suggest a place</button>
+          </header>
+          {(waiting.length > 0 || swiping) && (
+            <div className="filters">
+              <fieldset className="seg" aria-label="Show">
+                <button type="button" aria-pressed={!swiping} onClick={() => setSwiping(false)}>Compare</button>
+                <button type="button" aria-pressed={swiping} onClick={() => setSwiping(true)}>Swipe{waiting.length > 0 && ` (${waiting.length})`}</button>
+              </fieldset>
+            </div>
+          )}
+          {swiping ? <Deck list={waiting.sort((a, b) => places.indexOf(a) - places.indexOf(b))} stays /> : list}
+        </>
       )}
-      {trip.stay.length > 0 && <p className="quiet">Already booked places are in <button type="button" className="linkish" onClick={() => go('info')}>Info</button>.</p>}
+      {adding && <Sheet title="Suggest a place" onClose={() => setAdding(false)}><IdeaForm start="stay" onDone={() => setAdding(false)} /></Sheet>}
+      {editing && <Editor key={editing.id} kind="stay" id={editing.id} onDone={() => setEditing(null)} put={put} del={del} />}
     </>
+  );
+}
+
+function Place({ idea }: { idea: Idea }) {
+  const { trip, openIdea } = useTrip();
+  const photo = photosOf(trip, idea.id)[0];
+  return (
+    <li className="idea">
+      <button type="button" className="idea-open" onClick={() => openIdea(idea.id)}>
+        <span className="glyph" aria-hidden="true">🏠{photo && <Photo src={photo.src} lazy />}</span>
+        <span><b>{idea.title}</b><small>{facts(idea) || 'No dates or price yet'}</small><Fit idea={idea} /></span>
+      </button>
+      <VoteRow idea={idea} />
+    </li>
   );
 }
 
 /** What it costs each, and who it wouldn't quite work for. */
 export function Fit({ idea }: { idea: Idea }) {
   const { trip } = useTrip();
-  const { name } = usePeople();
   const names = useNames();
   const fit = stayFit(trip, idea);
   const booked = bookingOf(trip, idea.id);
@@ -99,7 +143,6 @@ export function Fit({ idea }: { idea: Idea }) {
       {fit.each > 0 && <small><b className="each">{yen(fit.each)}</b> {fit.split === 1 ? 'a night for one person' : `each a night if ${fit.split} share`}</small>}
       {!booked && fit.full && <small className="warn">Sleeps {idea.sleeps}, but {keen.length} are keen</small>}
       {!booked && fit.short.map((p) => <small key={p.id} className="warn">{names([p.id]).replace(/^you$/, 'You')} would still need {runs(p.nights)}</small>)}
-      {booked?.people && <small>For {booked.people.map(name).join(', ')}</small>}
     </>
   );
 }
@@ -116,7 +159,7 @@ export function BookStay({ idea }: { idea: Idea }) {
         <h3>Booked</h3>
         <p>{long(booked.from)} to {long(booked.to)}, for {booked.people?.length ? names(booked.people) : 'everyone'}.</p>
         <p className="btns">
-          <button type="button" className="btn" onClick={() => go('info')}>Change it in Info</button>
+          <button type="button" className="btn" onClick={() => go('stays')}>Change it</button>
           <button type="button" className="linkish" onClick={() => del('stay', idea.id, 'the booking')}>It's not booked after all</button>
         </p>
       </section>

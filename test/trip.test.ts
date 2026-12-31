@@ -171,6 +171,7 @@ describe('to-dos and nudges', () => {
     assert.deepEqual(votesFor(trip, 'flat').waiting, ['a', 'b']);
     assert.deepEqual(asked(toTrip([...base, flat])), []);
     assert.equal(runs(sharers(trip).find((p) => p.id === 'b')!.nights), '5–11 Mar');
+    assert.deepEqual(nudges(trip, 'a', '2027-02-01').filter((n) => n.key.startsWith('vote')).map((n) => [n.text, n.to]), [['Vote on 1 place to stay', 'stays']]);
     // Someone who is sorted isn't chased about a bed, and their old vote doesn't count.
     assert.ok(!nudges(trip, 'c', '2027-02-01').some((n) => n.key === 'bed'));
     const voted = toTrip([...mix, vote('a'), vote('b'), vote('c')]);

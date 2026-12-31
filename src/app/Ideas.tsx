@@ -4,7 +4,7 @@ import { CATEGORIES, SLOTS, type Category, type Item } from '../lib/schema.ts';
 import { dayTrouble, bestDays, byArea, nearby, doubleBooked, going, lastDay, move, photosOf, score, sortTime, toVote, votesFor } from '../lib/trip.ts';
 import { changed, newId, upload, type Change } from './client.ts';
 import { Gallery, Photo, photoId, PhotoPicker } from './Photos.tsx';
-import Stays, { BookStay, Fit } from './Stays.tsx';
+import { BookStay, Fit } from './Stays.tsx';
 import { Deck } from './Swipe.tsx';
 import { Badge, Badges, Field, Linked, PersonSelect, read, SaveForm, Sheet, useFormId, useNames, usePeople, useTrip, yen } from './ui.tsx';
 
@@ -18,6 +18,9 @@ const VOTES = [
 export const cat = (k: Category) => CATEGORIES.find((c) => c.key === k)!;
 export const mapsUrl = (i: Idea) =>
   `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([i.title, i.area, 'Japan'].filter(Boolean).join(' '))}`;
+
+/** Places to stay only matter to some people, so they have a page of their own. */
+const KINDS = CATEGORIES.filter((c) => c.key !== 'stay');
 
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
@@ -64,52 +67,60 @@ export const whenOf = (i: Idea) =>
 export default function Ideas() {
   const { trip, me, today, openIdea } = useTrip();
   const [adding, setAdding] = useState(false);
-  const [wanted, setCategory] = useState<Category | null>(null);
-  const waiting = toVote(trip, me!, today);
+  const [category, setCategory] = useState<Category | null>(null);
+  const [sort, setSort] = useState<'area' | 'keen' | 'new'>('area');
+  const waiting = toVote(trip, me!, today).filter((i) => i.category !== 'stay');
   // Anything new to vote on comes first, one card at a time.
-  const [show, setShow] = useState<'open' | 'vote' | 'planned' | 'stays'>(() => (location.hash === '#stays' ? 'stays' : location.hash === '#vote' || waiting.length > 0 ? 'vote' : 'open'));
-  // Places to stay have a list of their own, but are swiped along with the rest.
-  const listed = trip.idea.filter((i) => i.category !== 'stay' || (show === 'vote' && waiting.includes(i)));
-  const used = CATEGORIES.filter((c) => listed.some((i) => i.category === c.key));
-  // The last idea of a kind can go while it's picked, and its choice with it.
-  const category = used.length > 1 && used.some((c) => c.key === wanted) ? wanted : null;
+  const [show, setShow] = useState<'open' | 'vote' | 'planned'>(() => (location.hash === '#vote' || waiting.length > 0 ? 'vote' : 'open'));
 
-  const list = listed
-    .filter((i) => (show === 'planned' ? !!i.date : show === 'vote' ? waiting.includes(i) : !i.date))
+  const shown = trip.idea
+    .filter((i) => i.category !== 'stay')
+    .filter((i) => (show === 'planned' ? !!i.date : show === 'vote' ? waiting.includes(i) : !i.date));
+  const newest = (a: Idea, b: Idea) => b.createdAt.localeCompare(a.createdAt);
+  const list = shown
     .filter((i) => !category || i.category === category)
-    .sort((a, b) => (show === 'planned' ? Number(lastDay(a)! < today) - Number(lastDay(b)! < today) || (a.date! + sortTime(a)).localeCompare(b.date! + sortTime(b)) : score(trip, b.id) - score(trip, a.id) || b.createdAt.localeCompare(a.createdAt)));
+    .sort((a, b) => (show === 'planned' ? Number(lastDay(a)! < today) - Number(lastDay(b)! < today) || (a.date! + sortTime(a)).localeCompare(b.date! + sortTime(b)) : (show === 'open' && sort === 'new' ? 0 : score(trip, b.id) - score(trip, a.id)) || newest(a, b)));
+  const kind = KINDS.find((c) => c.key === category);
 
   return (
     <>
       <header className="page-head ideas-head">
         <h1>Ideas</h1>
-        {used.length > 1 && show !== 'stays' && (
-          <select aria-label="Category" value={category ?? ''} onChange={(e) => setCategory((e.target.value || null) as Category | null)}>
-            <option value="">All kinds</option>
-            {used.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+        {show === 'open' && (
+          <select aria-label="Sort by" value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
+            <option value="area">By area</option>
+            <option value="keen">Most wanted</option>
+            <option value="new">Newest</option>
           </select>
         )}
-        <button type="button" className="btn btn-go" onClick={() => setAdding(true)}>{show === 'stays' ? 'Add a place' : 'Add an idea'}</button>
+        <button type="button" className="btn btn-go" onClick={() => setAdding(true)}>Add an idea</button>
       </header>
+      <div className="kinds" role="group" aria-label="Kind">
+        {[{ key: null, label: 'All', glyph: '' }, ...KINDS].map((c) => {
+          const n = shown.filter((i) => !c.key || i.category === c.key).length;
+          return (
+            <button key={c.label} type="button" aria-pressed={category === c.key} onClick={(e) => { setCategory(c.key); e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'center' }); }}>
+              {c.glyph && <span aria-hidden="true">{c.glyph}</span>}{c.label}{n > 0 && <small>{n}</small>}
+            </button>
+          );
+        })}
+      </div>
       <div className="filters">
         <fieldset className="seg" aria-label="Show">
           <button type="button" aria-pressed={show === 'open'} onClick={() => setShow('open')}>No day yet</button>
           <button type="button" aria-pressed={show === 'vote'} onClick={() => setShow('vote')}>Swipe{waiting.length > 0 && ` (${waiting.length})`}</button>
           <button type="button" aria-pressed={show === 'planned'} onClick={() => setShow('planned')}>Planned</button>
-          <button type="button" aria-pressed={show === 'stays'} onClick={() => setShow('stays')}>Stays</button>
         </fieldset>
       </div>
 
-      {show === 'stays' ? (
-        <Stays onAdd={() => setAdding(true)} />
-      ) : show === 'vote' && trip.idea.length > 0 ? (
-        <Deck key={category} list={list} more={waiting.length - list.length} />
+      {show === 'vote' && trip.idea.some((i) => i.category !== 'stay') ? (
+        <Deck key={category} list={list} more={shown.length - list.length} />
       ) : list.length === 0 ? (
         <p className="empty">
-          {show === 'planned' ? 'Nothing has a day yet. Open an idea to pick one.' : trip.idea.length ? 'Nothing here with that filter.' : 'Add the first place you want to eat, see or do. Everyone can vote on it.'}
+          {kind ? `Nothing under ${kind.label} ${show === 'planned' ? 'has a day' : 'here'} yet.` : show === 'planned' ? 'Nothing has a day yet. Open an idea to pick one.' : 'Add the first place you want to eat, see or do. Everyone can vote on it.'}
         </p>
       ) : (
-        (show === 'open' ? byArea(list) : [{ area: '', ideas: list }]).map((g, _, all) => (
+        (show === 'open' && sort === 'area' ? byArea(list) : [{ area: '', ideas: list }]).map((g, _, all) => (
         <section key={g.area} className="area">
         {(g.area || all.length > 1) && <h2>{g.area || 'No area yet'} <small>{g.ideas.length}</small></h2>}
         <ul className="ideas">
@@ -121,7 +132,7 @@ export default function Ideas() {
                   <span className="glyph" aria-hidden="true">{cat(i.category).glyph}{photosOf(trip, i.id)[0] && <Photo src={photosOf(trip, i.id)[0].src} lazy />}</span>
                   <span>
                     <b>{i.title}</b>
-                    <small>{[whenOf(i), facts(i, !!i.date, show === 'open'), talk && `${talk} ${talk === 1 ? 'comment' : 'comments'}`].filter(Boolean).join(' · ') || cat(i.category).label}</small>
+                    <small>{[whenOf(i), facts(i, !!i.date, show === 'open' && sort === 'area'), talk && `${talk} ${talk === 1 ? 'comment' : 'comments'}`].filter(Boolean).join(' · ') || cat(i.category).label}</small>
                   </span>
                   {statusOf(i) && <em className={i.bookedBy ? 'tag tag-ok' : 'tag'}>{statusOf(i)}</em>}
                 </button>
@@ -133,19 +144,19 @@ export default function Ideas() {
         </section>
         ))
       )}
-      {adding && <Sheet title={show === 'stays' ? 'Add a place to stay' : 'Add an idea'} onClose={() => setAdding(false)}><IdeaForm stay={show === 'stays'} onDone={() => setAdding(false)} /></Sheet>}
+      {adding && <Sheet title="Add an idea" onClose={() => setAdding(false)}><IdeaForm start={category ?? undefined} onDone={() => setAdding(false)} /></Sheet>}
     </>
   );
 }
 
-export function IdeaForm({ idea: now, date, stay, onDone }: { idea?: Idea; date?: string; stay?: boolean; onDone: () => void }) {
+export function IdeaForm({ idea: now, date, start = 'food', onDone }: { idea?: Idea; date?: string; start?: Category; onDone: () => void }) {
   // As it was when the form opened, whatever friends do to it meanwhile.
   const [idea] = useState(now);
   const formId = useFormId(idea?.id);
   const { trip, me, put, setToast } = useTrip();
   const [title, setTitle] = useState(idea?.title ?? '');
   const [book, setBook] = useState(!!idea?.needsBooking);
-  const [kind, setKind] = useState<Category>(idea?.category ?? (stay ? 'stay' : 'food'));
+  const [kind, setKind] = useState<Category>(idea?.category ?? start);
   const bed = kind === 'stay';
   const areas = byArea(trip.idea).map((g) => g.area).filter(Boolean);
   /** `src` shows it. The ones off this device are sent when the idea is. */
@@ -165,7 +176,6 @@ export function IdeaForm({ idea: now, date, stay, onDone }: { idea?: Idea; date?
   return (
     <SaveForm
       onSave={async (f) => {
-        // Only the fields on show are read, so switching kind clears the others.
         const v = read(f, ['title', 'category', 'area', 'link', 'notes', 'cost', 'slot', 'bookBy', 'from', 'to', 'yen', 'sleeps']);
         if (v.from && v.to && v.to <= v.from) {
           setToast({ bad: true, text: 'Checkout has to be after check-in.' });
@@ -219,11 +229,13 @@ export function IdeaForm({ idea: now, date, stay, onDone }: { idea?: Idea; date?
         </div>
       )}
       <div className="row">
-        <Field label="Kind">
-          <select name="category" value={kind} onChange={(e) => setKind(e.target.value as Category)}>
-            {CATEGORIES.filter((c) => c.key !== 'stay' || !(date || idea?.date)).map((c) => <option key={c.key} value={c.key}>{c.glyph} {c.label}</option>)}
-          </select>
-        </Field>
+        {bed ? <input type="hidden" name="category" value="stay" /> : (
+          <Field label="Kind">
+            <select name="category" value={kind} onChange={(e) => setKind(e.target.value as Category)}>
+              {KINDS.map((c) => <option key={c.key} value={c.key}>{c.glyph} {c.label}</option>)}
+            </select>
+          </Field>
+        )}
         <Field label="Area"><input name="area" maxLength={80} placeholder="Shinjuku" defaultValue={idea?.area} list="areas" /></Field>
         {/* Picking the same words keeps places near each other together. */}
         <datalist id="areas">{areas.map((a) => <option key={a} value={a} />)}</datalist>
@@ -309,7 +321,7 @@ export function IdeaSheet({ id, onClose }: { id: string; onClose: () => void }) 
     });
   };
   const share = async () => {
-    const link = `${location.origin}/#${idea.date ? 'plan' : 'ideas'}/${id}`;
+    const link = `${location.origin}/#${bed ? 'stays' : idea.date ? 'plan' : 'ideas'}/${id}`;
     const text = [idea.title, whenOf(idea), idea.area].filter(Boolean).join(' · ');
     try {
       if (navigator.share) return await navigator.share({ text, url: link });
