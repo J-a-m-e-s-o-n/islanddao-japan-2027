@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { long, range, runs, todayInJapan } from '../src/lib/dates.ts';
 import { toIcs } from '../src/lib/ics.ts';
 import type { Item } from '../src/lib/schema.ts';
-import { balances, bestDays, calendarDays, everyoneDays, doubleBooked, going, move, nudges, settlements, slotOf, todoState, toTrip, votesFor, mergeDays, setSpan } from '../src/lib/trip.ts';
+import { balances, bedlessNights, bestDays, dayTrouble, dayWarnings, missingTravel, calendarDays, everyoneDays, doubleBooked, going, move, nudges, settlements, slotOf, todoState, toTrip, votesFor, mergeDays, setSpan } from '../src/lib/trip.ts';
 
 let t = 0;
 const item = (kind: string, id: string, d: object = {}): Item =>
@@ -145,6 +145,40 @@ describe('to-dos and nudges', () => {
     const has = (extra: object, who: string, day: string) => nudges(toTrip([...base, { ...i, ...extra } as Item]), who, day).some((n) => n.key === 'book-k');
     assert.deepEqual([has({}, 'a', '2027-03-01'), has({}, 'b', '2027-03-01'), has({}, 'a', '2027-02-01')], [true, true, false]);
     assert.deepEqual([has({ booker: 'b' }, 'a', '2027-03-01'), has({ booker: 'b' }, 'b', '2027-03-01')], [false, true]);
+  });
+  it('finds nights with no bed, not counting the day they leave', () => {
+    const stay = (d: object) => item('stay', `s${t}`, { name: 'Flat', from: '2027-03-05', to: '2027-03-10', ...d });
+    const nights = (who: string, ...more: Item[]) => runs(bedlessNights(toTrip([...base, ...more]), who));
+    assert.equal(nights('b'), '5–11 Mar');
+    assert.equal(nights('b', stay({ people: ['b'] })), '10–11 Mar');
+    assert.equal(nights('b', stay({ people: ['a'] })), '5–11 Mar');
+    assert.equal(nights('b', stay({}), stay({ from: '2027-03-10', to: '2027-03-12' })), '');
+    // A "maybe" day isn't worth nagging about, and nor is someone who hasn't said.
+    assert.equal(nights('c'), '12–19 Mar');
+    assert.deepEqual(bedlessNights(toTrip(people), 'a'), []);
+    assert.equal(runs(bedlessNights(toTrip(base), 'b', '2027-03-11')), '11 Mar');
+    const bed = nudges(toTrip(base), 'b', '2027-02-01').find((n) => n.key === 'bed')!;
+    assert.deepEqual([bed.text, bed.urgent], ['Nowhere to stay for 7 nights: 5–11 Mar', false]);
+  });
+  it('asks for travel until both ways are in, or it has happened', () => {
+    const go = (direction: string) => item('travel', direction, { person: 'b', direction, date: '2027-03-05', text: 'Flight' });
+    const missing = (today: string, ...more: Item[]) => missingTravel(toTrip([...base, ...more]), 'b', today);
+    assert.deepEqual(missing('2027-02-01'), ['arrive', 'leave']);
+    assert.deepEqual(missing('2027-02-01', go('arrive')), ['leave']);
+    assert.deepEqual(missing('2027-02-01', go('arrive'), go('leave')), []);
+    assert.deepEqual(missing('2027-03-08'), ['leave']);
+    assert.deepEqual(missing('2027-03-13'), []);
+    assert.deepEqual(missingTravel(toTrip(people), 'a', '2027-02-01'), []);
+  });
+  it('warns about a day that is shut or that someone keen would miss', () => {
+    const i = item('idea', 'r', { title: 'Ramen', category: 'food', closed: [1], date: '2027-03-15' }) as Item<'idea'>;
+    const vote = item('vote', 'r.b', { idea: 'r', person: 'b', value: 'want' });
+    const trip = toTrip([...base, i, vote]);
+    assert.deepEqual(dayTrouble(trip, i, '2027-03-15'), { shut: true, away: ['b'] });
+    assert.deepEqual(dayTrouble(trip, i, '2027-03-09'), { shut: false, away: [] });
+    assert.deepEqual(dayWarnings(trip, i), ['Ramen is shut on Mon 15 Mar.', "B wanted this but won't be in town for it on Mon 15 Mar."]);
+    const yes = item('rsvp', 'r.b', { idea: 'r', person: 'b', value: 'going', date: '2027-03-15' });
+    assert.deepEqual(dayTrouble(toTrip([...base, i, vote, yes]), i, '2027-03-15').away, []);
   });
   it('asks for days first', () => {
     assert.equal(nudges(toTrip(people), 'a', '2027-02-01')[0].key, 'days');

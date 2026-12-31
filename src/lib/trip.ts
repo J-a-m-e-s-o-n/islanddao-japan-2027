@@ -1,5 +1,5 @@
 /** Everything worked out FROM the stored items. Pure, so it can be tested. */
-import { EVENT, addDays, long, range, short, weekday } from './dates.ts';
+import { EVENT, addDays, long, range, runs, short, weekday } from './dates.ts';
 import type { Item, Kind, Slot } from './schema.ts';
 import { SLOTS } from './schema.ts';
 
@@ -239,6 +239,55 @@ export function bestDays(trip: Trip, idea: Item<'idea'>, today: string, limit = 
     .slice(0, limit);
 }
 
+/** What's wrong with doing this on that day, for whoever is choosing it. */
+export function dayTrouble(trip: Trip, idea: Item<'idea'>, day: string) {
+  const coming = (p: string) =>
+    trip.rsvp.some((r) => r.idea === idea.id && r.person === p && r.value === 'going' && (!r.date || r.date === day));
+  return {
+    shut: !!idea.closed?.includes(weekday(day)),
+    /** Keen, but not in town for it, unless they've said they're coming anyway. */
+    away: votesFor(trip, idea.id).want.filter((p) => presentFor(trip, p, day, slotOf(idea)) === 'out' && !coming(p)),
+  };
+}
+
+/** The same in words, for agents. */
+export function dayWarnings(trip: Trip, idea: Item<'idea'>): string[] {
+  if (!idea.date) return [];
+  const { shut, away } = dayTrouble(trip, idea, idea.date);
+  const who = trip.person.filter((p) => away.includes(p.id)).map((p) => p.name);
+  return [
+    ...(shut ? [`${idea.title} is shut on ${long(idea.date)}.`] : []),
+    ...(who.length ? [`${who.join(', ')} wanted this but won't be in town for it on ${long(idea.date)}.`] : []),
+  ];
+}
+
+// --- Beds and travel ---------------------------------------------------------
+
+/** A stay with nobody named is for everyone. */
+export const staysWith = (s: Item<'stay'>, person: string): boolean => !s.people?.length || s.people.includes(person);
+
+/**
+ * Nights someone is in town with nowhere to sleep. The night of the 12th needs
+ * them here on the 12th and the 13th, so the day they leave doesn't count.
+ */
+export function bedlessNights(trip: Trip, person: string, from = ''): string[] {
+  const here = (d: string) => presence(trip, person, d) === 'in';
+  return calendarDays(trip).filter(
+    (d) => d >= from && here(d) && here(addDays(d, 1)) && !trip.stay.some((s) => staysWith(s, person) && s.from <= d && d < s.to)
+  );
+}
+
+/** Which ways they haven't said how they're travelling, if it's still ahead. */
+export function missingTravel(trip: Trip, person: string, today: string): ('arrive' | 'leave')[] {
+  const here = calendarDays(trip).filter((d) => presence(trip, person, d) === 'in');
+  if (!here.length) return [];
+  const none = (way: string) => !trip.travel.some((t) => t.person === person && t.direction === way);
+  return [
+    ...(here[0] >= today && none('arrive') ? ['arrive' as const] : []),
+    ...(here.at(-1)! >= today && none('leave') ? ['leave' as const] : []),
+  ];
+}
+
 // --- Money -------------------------------------------------------------------
 
 /** Positive = owed money, negative = owes it. Always sums to zero. */
@@ -326,6 +375,23 @@ export function nudges(trip: Trip, me: string, today: string): Nudge[] {
       text: i.booker ? `Book ${i.title} ${by}` : `${i.title} needs booking ${by}, and nobody's on it`,
       to: `${i.date ? 'plan' : 'ideas'}/${i.id}`,
       urgent: true,
+    });
+  }
+  const nights = bedlessNights(trip, me, today);
+  if (nights.length) {
+    out.push({
+      key: 'bed',
+      text: `Nowhere to stay for ${n(nights.length, 'night', 'nights')}: ${runs(nights)}`,
+      to: 'info',
+      urgent: nights[0] <= soon,
+    });
+  }
+  const ways = missingTravel(trip, me, today);
+  if (ways.length) {
+    out.push({
+      key: 'travel',
+      text: ways.length === 2 ? "Add how you're getting here and home" : ways[0] === 'arrive' ? "Add how you're getting here" : "Add how you're getting home",
+      to: 'info',
     });
   }
   // Saying "I'm in" to a plan is an answer; don't ask for a vote as well.

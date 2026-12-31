@@ -1,7 +1,8 @@
 import type { APIContext } from 'astro';
 import { gate, json, route } from '../../../../server/auth.ts';
 import { getStore } from '../../../../server/config.ts';
-import { erase, Refused, remove, save } from '../../../../server/items.ts';
+import { dayWarnings, toTrip } from '../../../../lib/trip.ts';
+import { erase, readAll, Refused, remove, save } from '../../../../server/items.ts';
 
 export const prerender = false;
 
@@ -38,7 +39,10 @@ export const PUT = guarded(async (ctx, by) => {
   }
   const restore = ctx.url.searchParams.get('restore') === '1';
   const { kind, id } = ctx.params;
-  return json({ item: await save(getStore(), kind!, id!, body as Record<string, unknown>, by, restore) });
+  const item = await save(getStore(), kind!, id!, body as Record<string, unknown>, by, restore);
+  // It's saved either way. This is for agents, who can't see the site's own warnings.
+  const warnings = item.kind === 'idea' && item.date ? dayWarnings(toTrip(await readAll(getStore())), item) : [];
+  return json({ item, ...(warnings.length ? { warnings } : {}) });
 });
 
 /** Hides it (restorable). `?erase=1` on something already hidden is final. */

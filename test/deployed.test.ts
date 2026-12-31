@@ -86,6 +86,13 @@ describe('deployed build', { skip }, () => {
     assert.match(await ics.text(), /SUMMARY:Den/);
   });
 
+  it('tells an agent when the day it picked is a bad one', async () => {
+    const put = async (date: string) =>
+      (await app.call('PUT', '/api/items/idea/noodles', bearer, { title: 'Noodles', category: 'food', closed: [1], date })).json();
+    assert.match((await put('2027-03-08')).warnings[0], /shut on Mon 8 Mar/);
+    assert.equal('warnings' in (await put('2027-03-09')), false);
+  });
+
   it('rejects bad input readably', async () => {
     const r = await app.call('PUT', '/api/items/idea/den', bearer, { link: 'javascript:alert(1)' });
     assert.equal(r.status, 400);

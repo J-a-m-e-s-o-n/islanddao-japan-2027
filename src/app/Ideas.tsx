@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { long, WD } from '../lib/dates.ts';
 import { CATEGORIES, SLOTS, type Category, type Item } from '../lib/schema.ts';
-import { bestDays, doubleBooked, going, lastDay, move, score, sortTime, votesFor } from '../lib/trip.ts';
+import { dayTrouble, bestDays, doubleBooked, going, lastDay, move, score, sortTime, votesFor } from '../lib/trip.ts';
 import { changed, newId, type Change } from './client.ts';
 import { Badge, Badges, Field, Linked, PersonSelect, read, SaveForm, Sheet, useFormId, useNames, usePeople, useTrip } from './ui.tsx';
 
@@ -188,6 +188,7 @@ export function IdeaSheet({ id, onClose }: { id: string; onClose: () => void }) 
   const { name } = usePeople();
   const names = useNames();
   const [editing, setEditing] = useState(false);
+  const [picked, setPicked] = useState<string | null>(null);
   const idea = trip.idea.find((i) => i.id === id);
   if (!idea) return <Sheet title="Gone" onClose={onClose}><p>Someone deleted this. You can bring it back from Info → Deleted.</p></Sheet>;
 
@@ -198,6 +199,13 @@ export function IdeaSheet({ id, onClose }: { id: string; onClose: () => void }) 
   const answer = (value: 'going' | 'out') => put('rsvp', `${id}.${me}`, { idea: id, person: me!, value, date: idea.date });
   const clash = doubleBooked(trip, idea, me!);
   const needs = trip.person.filter((p) => p.needs && !who.out.includes(p.id));
+
+  /** Said while choosing a day as well as after, when it's still easy to fix. */
+  const trouble = (day: string) => {
+    const { shut, away } = dayTrouble(trip, idea, day);
+    if (!shut && !away.length) return null;
+    return <p className="warn" role="status">{[shut && `Shut on ${long(day)}.`, away.length > 0 && `${cap(names(away))} wanted this but won't be in town for it.`].filter(Boolean).join(' ')}</p>;
+  };
 
   const setDay = async (date: string | null, time: string | null, until?: string | null) => {
     const { change, unbook } = move(idea, date, time);
@@ -227,6 +235,7 @@ export function IdeaSheet({ id, onClose }: { id: string; onClose: () => void }) 
       ) : (
         <>
           {idea.date && <p className="sheet-when">{whenOf(idea)}{statusOf(idea) && <em className={idea.bookedBy ? 'tag tag-ok' : 'tag'}>{statusOf(idea)}</em>}</p>}
+          {idea.date && trouble(idea.date)}
           <p className="facts">{[cat(idea.category).label, facts(idea, !!idea.date)].filter(Boolean).join(' · ')}</p>
           {idea.notes && <p className="notes"><Linked text={idea.notes} /></p>}
           <p className="links">
@@ -287,12 +296,13 @@ export function IdeaSheet({ id, onClose }: { id: string; onClose: () => void }) 
                 void setDay(d.date, d.time, d.until === d.date ? null : d.until);
               }}
             >
-              <Field label="Day"><input type="date" name="date" required min="2027-01-01" max="2027-12-31" defaultValue={idea.date} /></Field>
+              <Field label="Day"><input type="date" name="date" required min="2027-01-01" max="2027-12-31" defaultValue={idea.date} onChange={(e) => setPicked(e.target.value || null)} /></Field>
               <Field label="Time (Japan)"><input type="time" name="time" defaultValue={idea.time} /></Field>
               {(idea.category === 'event' || idea.until) && <Field label="Every day until"><input type="date" name="until" min="2027-01-01" max="2027-12-31" defaultValue={idea.until} /></Field>}
               <button className="btn">{idea.date ? 'Move' : 'Set day'}</button>
               {idea.date && <button type="button" className="btn btn-quiet" onClick={() => setDay(null, null)}>Take off calendar</button>}
             </form>
+            {picked && picked !== idea.date && trouble(picked)}
           </section>
 
           <section>
