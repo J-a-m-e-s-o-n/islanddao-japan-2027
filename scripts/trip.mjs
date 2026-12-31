@@ -4,7 +4,7 @@
  * Talks to the same live plan as the website. `pnpm trip help` lists commands.
  */
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { bestDays, everyoneDays, going, move, nudges, settlements, setSpan, todoState, toTrip, votesFor } from '../src/lib/trip.ts';
 import { long, range, runs, todayInJapan } from '../src/lib/dates.ts';
 import { KINDS, SCHEMAS, SLOTS, CATEGORIES } from '../src/lib/schema.ts';
@@ -19,7 +19,7 @@ Look
   json [kind]                       Raw data
   fields [kind]                     What can be set on each kind of item
 
-Change (as the person in TRIP_ME)
+Change (as the person whose key is in TRIP_KEY)
   days <from> <to>                  Your whole stay; replaces the old one
   days <from> <to> maybe|out        Just those days. For a gap: set the stay, then "out"
   idea "<title>" [field=value ...]  e.g. idea "Ramen place" category=food area=Shinjuku
@@ -29,6 +29,7 @@ Change (as the person in TRIP_ME)
   unplan <idea>
   coming <idea> <going|out>
   comment <idea> "<text>"
+  photo <idea> <https address or file> [page it's from]
   done <to-do>                      Tick it off (undo: undone <to-do>)
 
 Anything else
@@ -39,7 +40,7 @@ Anything else
   restore <kind> <id>
 
 <idea> and <to-do> can be an id or part of the title.
-Set TRIP_URL and TRIP_ME in .env (see .env.example), and TRIP_PASSCODE if the site has one.`;
+Set TRIP_URL and TRIP_KEY in .env (see .env.example).`;
 
 const fail = (msg) => {
   console.error(`✗ ${msg}`);
@@ -52,7 +53,7 @@ if (['help', '--help', '-h'].includes(cmd)) {
   process.exit(0);
 }
 const base = (process.env.TRIP_URL ?? '').replace(/\/+$/, '');
-const code = process.env.TRIP_PASSCODE;
+const key = process.env.TRIP_KEY?.trim();
 
 const shapeOf = (kind) => SCHEMAS[kind].shape ?? SCHEMAS[kind].innerType().shape;
 if (cmd === 'fields') {
@@ -66,16 +67,17 @@ if (cmd === 'fields') {
 if (!base) fail('Set TRIP_URL in .env first. See .env.example.');
 if (!/^https:\/\//.test(base) && !/^http:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(base)) fail('TRIP_URL must start with https://, or the trip would be sent unprotected.');
 
-let me;
+if (!key) fail('Set TRIP_KEY in .env first. Your user finds it in the message under Info → Copy message for your agent.');
+
 async function call(method, path, body) {
   let res;
   try {
     res = await fetch(base + path, {
       method,
-      // A redirect could hand the passcode to another site.
+      // A redirect could hand the key to another site.
       redirect: 'error',
-      headers: { ...(code ? { authorization: `Bearer ${code}` } : {}), 'content-type': 'application/json', ...(me ? { 'x-trip-person': me.id } : {}) },
-      body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
+      headers: { authorization: `Bearer ${key}`, 'content-type': body instanceof Uint8Array ? 'application/octet-stream' : 'application/json' },
+      body: method === 'GET' ? undefined : body instanceof Uint8Array ? body : JSON.stringify(body ?? {}),
     });
   } catch (e) {
     fail(`Couldn't reach ${base}: ${e.cause?.message ?? e.message}`);
@@ -86,18 +88,13 @@ async function call(method, path, body) {
   return data;
 }
 
-const { items } = await call('GET', '/api/trip');
+const { items, me: myId } = await call('GET', '/api/trip');
 const trip = toTrip(items);
 const today = todayInJapan();
 const nameOf = (id) => items.find((i) => i.kind === 'person' && i.id === id)?.name ?? 'someone removed';
 const names = (ids) => ids.map(nameOf).join(', ') || 'nobody';
-const who = process.env.TRIP_ME?.trim();
-if (who) {
-  const hits = trip.person.filter((p) => p.id === who || p.name.toLowerCase() === who.toLowerCase());
-  if (hits.length > 1) fail(`Two people are called ${who}. Set TRIP_ME to an id: ${hits.map((p) => p.id).join(', ')}`);
-  me = hits[0];
-}
-const needMe = () => me ?? fail(`${who ? `Nobody called "${who}" is on the trip.` : 'TRIP_ME is not set in .env.'} People: ${names(trip.person.map((p) => p.id))}. Join on the website, or add yourself: pnpm trip set person new name=... line=0`);
+const me = trip.person.find((p) => p.id === myId);
+const needMe = () => me ?? fail('The person this key belongs to is no longer on the trip.');
 const find = (kind, q) => {
   if (!q) fail(`Which ${kind}?`);
   const exact = trip[kind].find((i) => i.id === q);
@@ -269,6 +266,16 @@ switch (cmd) {
     const p = needMe();
     const i = find('idea', args[0]);
     await put('comment', newId('c'), { idea: i.id, person: p.id, text: args[1] }, `Commented on ${i.title}`);
+    break;
+  }
+  case 'photo': {
+    const i = find('idea', args[0]);
+    let src = args[1] ?? fail('Which picture? Give an https:// address or a file.');
+    if (!/^https?:/i.test(src)) {
+      if (!existsSync(src)) fail(`No file at ${src}.`);
+      ({ src } = await call('POST', '/api/photo', new Uint8Array(readFileSync(src))));
+    }
+    await put('photo', `${i.id}.${newId('p')}`, { idea: i.id, src, ...(args[2] ? { link: args[2] } : {}) }, `Added a picture of ${i.title}`);
     break;
   }
   case 'done':

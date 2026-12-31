@@ -4,8 +4,27 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { erase, readAll, Refused, remove, save } from '../src/server/items.ts';
+import { agentKey, changePassword, createAccount, resetPassword, signIn, whoIs } from '../src/server/accounts.ts';
+import { addPhoto, MAX_PHOTO, readPhoto, stripped } from '../src/server/photos.ts';
 import { fileStore, redisStore, type Store } from '../src/server/store.ts';
 import { haveRedis, startRedis } from './redis.ts';
+
+it('takes the hidden camera data out of a picture, but keeps it the right way up', () => {
+  const part = (marker: number, body: Buffer) => Buffer.concat([Buffer.from([0xff, marker, (body.length + 2) >> 8, (body.length + 2) & 255]), body]);
+  // Little-endian EXIF: turned (6), and a second entry pointing at the place.
+  const exif = Buffer.concat([Buffer.from('Exif\0\0II*\0\x08\0\0\0\x02\0', 'latin1'), Buffer.from([0x12, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0x25, 0x88, 4, 0, 1, 0, 0, 0, 38, 0, 0, 0, 0, 0, 0, 0]), Buffer.from('SECRET PLACE')]);
+  const start = Buffer.from([0xff, 0xd8]);
+  const table = part(0xdb, Buffer.from('table'));
+  const picture = Buffer.concat([Buffer.from([0xff, 0xda, 0, 3, 1]), Buffer.from('pixels \xff\xe1', 'latin1'), Buffer.from([0xff, 0xd9])]);
+  const out = Buffer.from(stripped(Buffer.concat([start, part(0xe1, exif), part(0xe1, Buffer.from('http://ns.adobe.com/xap SECRET')), part(0xfe, Buffer.from('SECRET')), table, picture])));
+  assert.ok(!out.includes('SECRET'));
+  assert.ok(out.includes(table) && out.subarray(-picture.length).equals(picture));
+  // Once more changes nothing, so what was written back is readable.
+  assert.deepEqual(Buffer.from(stripped(out)), out);
+  assert.equal(out[2 + 29], 6);
+  const plain = Buffer.concat([start, table, picture]);
+  assert.deepEqual(Buffer.from(stripped(plain)), plain);
+});
 
 const redis = haveRedis ? await startRedis() : null;
 after(() => redis?.stop());
@@ -67,6 +86,89 @@ for (const [name, make] of stores) {
       // Once it's deleted, the name is free.
       await remove(s, 'stay', 'flat', 'sam');
       await save(s, 'stay', 'flat-4', flat, 'kai');
+    });
+
+    it('makes accounts, and lets only the right password in', async () => {
+      const s = await make!();
+      const sam = await createAccount(s, ' Sam ', 'noodles');
+      assert.equal(await whoIs(s, 'session', sam.session), sam.person);
+      const person = (await readAll(s))[0] as any;
+      assert.deepEqual([person.kind, person.id, person.name, person.line], ['person', sam.person, 'Sam', 0]);
+      assert.equal((await signIn(s, 'sAM', 'noodles ')).person, sam.person);
+      await assert.rejects(signIn(s, 'Sam', 'noodle'), refuses(401, /password/));
+      await assert.rejects(signIn(s, 'Kai', 'noodles'), refuses(404, /Create one/));
+      await assert.rejects(createAccount(s, 'SAM', 'other-one'), refuses(409, /already has an account/));
+      await assert.rejects(createAccount(s, 'Kai', '12345'), refuses(400, /6 characters/));
+      await assert.rejects(createAccount(s, '  ', 'noodles'), refuses(400, /name/));
+      // Never in what everyone gets to see.
+      assert.doesNotMatch(JSON.stringify([await readAll(s), await s.log(50)]), /hash|salt|stamp|noodles/);
+    });
+
+    it('hands over a person a friend added, once', async () => {
+      const s = await seeded();
+      assert.deepEqual(await s.accountIds(), []);
+      const tries = await Promise.allSettled([createAccount(s, 'kai', 'first-one'), createAccount(s, 'Kai', 'second-one')]);
+      const won = tries.filter((t) => t.status === 'fulfilled');
+      assert.equal(won.length, 1);
+      assert.equal(won[0].value.person, 'kai');
+      assert.deepEqual(await s.accountIds(), ['kai']);
+      assert.equal((await readAll(s)).filter((i) => i.kind === 'person').length, 2);
+    });
+
+    it('ends sign-ins and keys when they should end', async () => {
+      const s = await make!();
+      const { person, session } = await createAccount(s, 'Sam', 'noodles');
+      const kai = await createAccount(s, 'Kai', 'dumplings');
+      const key = await agentKey(s, person);
+      assert.equal(await whoIs(s, 'agent', key), person);
+      // One can't stand in for the other, or for somebody else.
+      assert.equal(await whoIs(s, 'session', key), null);
+      assert.equal(await whoIs(s, 'agent', session), null);
+      assert.equal(await whoIs(s, 'session', session.replace(person, kai.person)), null);
+      for (const bad of ['', person, `${person}.`, `${person}.x`, `${session}.x`, '__proto__.x']) assert.equal(await whoIs(s, 'session', bad), null);
+
+      await assert.rejects(changePassword(s, person, 'wrong', 'new-noodles'), refuses(403, /current/));
+      const next = await changePassword(s, person, 'noodles', 'new-noodles');
+      assert.equal(await whoIs(s, 'session', session), null);
+      assert.equal(await whoIs(s, 'agent', key), null);
+      assert.equal(await whoIs(s, 'session', next.session), person);
+
+      const temporary = await resetPassword(s, person, kai.person);
+      assert.equal(await whoIs(s, 'session', next.session), null);
+      const again = await signIn(s, 'Sam', temporary);
+      const [entry] = await s.log(1);
+      assert.deepEqual([entry.by, entry.id, entry.detail], [kai.person, person, 'password reset']);
+      assert.ok(!JSON.stringify(entry).includes(temporary));
+
+      // Off the trip is out, back on is in.
+      await remove(s, 'person', person, kai.person);
+      assert.equal(await whoIs(s, 'session', again.session), null);
+      await save(s, 'person', person, {}, kai.person, true);
+      assert.equal(await whoIs(s, 'session', again.session), person);
+    });
+
+    it('keeps pictures with their idea, and erases them with it', async () => {
+      const s = await seeded();
+      const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+      const id = await addPhoto(s, jpeg);
+      assert.deepEqual([...(await readPhoto(s, id))!.bytes], [...jpeg]);
+      assert.equal((await readPhoto(s, id))!.type, 'image/jpeg');
+      assert.equal(await readPhoto(s, '../trip.json'), null);
+      await assert.rejects(addPhoto(s, new TextEncoder().encode('<svg onload=alert(1)>')), refuses(400, /JPEG/));
+      await assert.rejects(addPhoto(s, new Uint8Array(MAX_PHOTO + 1)), refuses(413, /too big/));
+      await Promise.all([
+        save(s, 'photo', 'ramen.a', { idea: 'ramen', src: `/api/photo/${id}` }, 'sam'),
+        save(s, 'photo', 'ramen.b', { idea: 'ramen', src: 'https://example.com/b.jpg' }, 'kai'),
+      ]);
+      assert.equal((await readAll(s)).filter((x) => x.kind === 'photo').length, 2);
+      for (const src of ['http://example.com/a.jpg', 'javascript:alert(1)', '/api/trip', '/api/photo/../trip'])
+        await assert.rejects(save(s, 'photo', 'ramen.c', { idea: 'ramen', src }, 'sam'), refuses(400, /https/));
+      await assert.rejects(save(s, 'photo', 'other.c', { idea: 'ramen', src: 'https://example.com/a.jpg' }, 'sam'), refuses(400, /different id/));
+      await remove(s, 'idea', 'ramen', 'sam');
+      assert.ok(await readPhoto(s, id));
+      await erase(s, 'idea', 'ramen');
+      assert.equal(await readPhoto(s, id), null);
+      assert.equal((await readAll(s)).filter((x) => x.kind === 'photo').length, 0);
     });
 
     it('clears a field with null and refuses bad input', async () => {

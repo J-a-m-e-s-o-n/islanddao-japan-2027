@@ -5,7 +5,7 @@ people's data if it's changed carelessly.
 
 ```
 src/lib/      what a trip is: schemas, dates, and everything derived from them
-src/server/   storage, passcode, and the only code that writes
+src/server/   storage, accounts, and the only code that writes
 src/pages/    index.astro (the page) and api/ (the server)
 src/app/      the React app
 scripts/trip.mjs   the command agents use; goes through the same API
@@ -52,23 +52,34 @@ in production, and a JSON file in `.data/` for `pnpm dev`.
 - There's no fallback in production. Vercel's disk is temporary, so with no
   database the site refuses to start instead of losing what people type.
 
+- **Uploaded pictures** are shrunk in the browser. The server takes out what cameras
+  hide in them, like the location. They're kept as base64 in their own hash so reading the trip
+  stays quick. A `photo` item says which idea one belongs to. Erasing the idea
+  erases them.
+
 ## Access
 
-`src/server/auth.ts`. `TRIP_PASSCODE` is optional. Without it the site is open:
-anyone with the address can read and change everything. The rest of this section
-is about when it's set. One shared passcode: people swap it for a cookie, agents
-send it as a bearer token. It proves someone is in the group, not which person
-they are. The name on a change is taken on trust.
+`src/server/accounts.ts` and `src/server/auth.ts`. An account is a person on the
+trip plus a password. A browser gets a cookie, an agent sends its person's key as a
+bearer token. Both say who it is, so changes are always under the right name.
+Everyone with an account can read and change everything.
 
-- ⚠️ **Every API route calls `gate`** before touching data, apart from signing in
-  and the calendar feed, whose address contains its own secret.
+- ⚠️ **Every API route calls `gate`** before touching data, apart from signing in,
+  making an account, and the calendar feed, whose address contains its own secret.
+- ⚠️ **Accounts are kept apart from the trip**, in their own hash. `/api/trip` sends
+  every item to everyone, so a password hash must never become an item.
 - The page is public and static, so it must never contain trip data.
-- With a passcode that's too short, everything is refused.
-- Twenty wrong guesses block that address for ten minutes, counted before
-  they're checked. Agents and sign-ins are counted apart.
+- Signing up with a name a friend added, and nobody has claimed, takes that person
+  over. Until then anyone who can make an account could.
+- Cookies and keys aren't stored. They're signed with a secret made on first use and
+  a stamp on the account. A new password means a new stamp, which ends them all.
+  Taking someone off the trip shuts them out until they're put back.
+- Any friend can reset a password, and it shows in Activity. An agent can't.
+- Twenty wrong guesses block that address for ten minutes, and a hundred block that
+  name, counted before they're checked.
 - Cookie writes need an `x-trip` header, which other sites can't send.
-- Cookie and feed tokens come from a slow hash of the passcode, so changing it
-  invalidates both.
+- `TRIP_PASSCODE` is optional: a code needed to make an account. One that's too
+  short refuses everything.
 
 ## The app
 

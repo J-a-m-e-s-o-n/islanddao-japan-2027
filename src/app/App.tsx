@@ -1,8 +1,7 @@
 import { Component, useEffect, useState, type ReactNode } from 'react';
 import { todayInJapan } from '../lib/dates.ts';
-import { LINES } from '../lib/schema.ts';
 import { nudges } from '../lib/trip.ts';
-import { api, useTripData, type ApiError } from './client.ts';
+import { api, changed, useTripData, type ApiError } from './client.ts';
 import Days from './Days.tsx';
 import Home from './Home.tsx';
 import Ideas, { IdeaSheet } from './Ideas.tsx';
@@ -10,7 +9,7 @@ import Info, { PersonFields } from './Info.tsx';
 import Money from './Money.tsx';
 import Plan from './Plan.tsx';
 import Todos from './Todos.tsx';
-import { Badge, Field, Message, SaveForm, TripContext, useFormId, useTrip, type View } from './ui.tsx';
+import { Field, Message, SaveForm, TripContext, useTrip, type View } from './ui.tsx';
 
 const VIEWS: { key: View; label: string; page: () => React.ReactNode }[] = [
   { key: 'home', label: 'Home', page: Home },
@@ -47,6 +46,7 @@ export default function App() {
   const { phase, trip, me } = data;
   const [sheets, setSheets] = useState(0);
   const [where, setWhere] = useState<{ view: View; idea: string | null }>({ view: 'home', idea: null });
+  const [joined, setJoined] = useState(false);
   const [today, setToday] = useState(() => todayInJapan());
 
   useEffect(() => {
@@ -66,7 +66,7 @@ export default function App() {
   }, []);
 
   if (phase === 'loading') return <p className="center quiet">Loading the trip…</p>;
-  if (phase === 'locked') return <Join onIn={data.signedIn} />;
+  if (phase === 'locked') return <Welcome onIn={(fresh) => (setJoined(fresh), data.signedIn())} />;
   if (phase === 'broken') {
     return (
       <main className="gate"><div className="gate-card">
@@ -88,7 +88,13 @@ export default function App() {
   return (
     <TripContext.Provider value={{ ...data, today, go, openIdea: (id) => (location.hash = `${where.view}/${id}`), sheets, setSheets }}>
       {!known ? (
-        <WhoAreYou />
+        <main className="gate"><div className="gate-card">
+          <h1>You're not on this trip</h1>
+          <p>Someone took you off it. They can put you back from Info → Deleted.</p>
+          <button type="button" className="btn" onClick={data.signOut}>Sign out</button>
+        </div></main>
+      ) : joined ? (
+        <SetUp onDone={() => (setJoined(false), go('days'))} />
       ) : (
         <div className="app">
           <nav className="nav" aria-label="Main">
@@ -109,77 +115,79 @@ export default function App() {
   );
 }
 
-function Join({ onIn }: { onIn: () => Promise<void> }) {
+/** Signing in, or making an account. Nothing about the trip shows until then. */
+function Welcome({ onIn }: { onIn: (fresh: boolean) => Promise<void> }) {
+  const [fresh, setFresh] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [show, setShow] = useState(false);
+  const [code, setCode] = useState(false);
+  const swap = (to: boolean) => (setFresh(to), setError(''));
   return (
     <main className="gate">
       <form
         className="gate-card"
         onSubmit={async (e) => {
           e.preventDefault();
+          const f = Object.fromEntries(new FormData(e.currentTarget));
           setBusy(true);
           setError('');
           try {
-            await api('POST', '/api/session', { passcode: String(new FormData(e.currentTarget).get('passcode')) });
-            await onIn();
+            await api('POST', fresh ? '/api/account' : '/api/session', f);
+            await onIn(fresh);
           } catch (err) {
-            setError((err as ApiError).message);
+            const { status, message } = err as ApiError;
+            // Only asked for when the group has one.
+            if (fresh && status === 403) setCode(true);
+            setError(message);
           }
           setBusy(false);
         }}
       >
         <p className="gate-kicker">IslandDAO · 1–19 March 2027</p>
         <h1>Tokyo, together</h1>
-        <Field label="Group passcode"><input name="passcode" type="password" required autoFocus autoComplete="current-password" /></Field>
+        <div className="seg" role="group" aria-label="Sign in or create an account">
+          <button type="button" aria-pressed={!fresh} onClick={() => swap(false)}>Sign in</button>
+          <button type="button" aria-pressed={fresh} onClick={() => swap(true)}>Create account</button>
+        </div>
+        <Field label="Your name" hint={fresh ? 'What your friends call you. If one of them already added you, use that name.' : undefined}>
+          <input name="name" required maxLength={40} autoComplete="username" autoCapitalize="words" autoCorrect="off" spellCheck={false} />
+        </Field>
+        <Field label="Password" hint={fresh ? 'At least 6 characters. Anything you\'ll remember, but not one you use elsewhere.' : undefined}>
+          <input name="password" type={show ? 'text' : 'password'} required minLength={fresh ? 6 : undefined} maxLength={200} autoComplete={fresh ? 'new-password' : 'current-password'} autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+        </Field>
+        <label className="tickbox"><input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} /> Show password</label>
+        {fresh && code && <Field label="Group code" hint="Ask whoever sent you here."><input name="code" required autoComplete="off" /></Field>}
         {error && <p className="warn" role="alert">{error}</p>}
-        <button className="btn btn-go" disabled={busy}>{busy ? 'Opening…' : 'Open the trip'}</button>
+        <button className="btn btn-go" disabled={busy}>{busy ? 'One moment…' : fresh ? 'Create account' : 'Sign in'}</button>
+        {!fresh && <p className="quiet">Forgot it? Any friend on the trip can give you a new one from Info → People.</p>}
       </form>
     </main>
   );
 }
 
-function WhoAreYou() {
-  const { trip, items, me, setMe, put, restore } = useTrip();
-  const removed = items.find((i) => i.kind === 'person' && i.id === me && i.deletedAt);
-  const free = LINES.findIndex((_, i) => !trip.person.some((p) => p.line === i));
-  const [line, setLine] = useState(Math.max(0, free));
-  const [fresh, setFresh] = useState(trip.person.length === 0);
-  const formId = useFormId();
+/** Right after making an account: the few things friends need to know. */
+function SetUp({ onDone }: { onDone: () => void }) {
+  const { trip, me, put } = useTrip();
+  const [person] = useState(() => trip.person.find((p) => p.id === me)!);
+  const [line, setLine] = useState(person.line);
   return (
     <main className="gate">
       <div className="gate-card">
-        <p className="gate-kicker">IslandDAO · 1–19 March 2027</p>
-        <h1>Tokyo, together</h1>
-        <h2>Who are you?</h2>
-        {removed && (
-          <p className="quiet">
-            {(removed as { name: string }).name} was taken off the trip.{' '}
-            <button type="button" className="linkish" onClick={() => restore('person', removed.id)}>Put me back</button>
-          </p>
-        )}
-        {trip.person.length > 0 && (
-          <ul className="pick">
-            {trip.person.map((p) => <li key={p.id}><button type="button" onClick={() => setMe(p.id)}><Badge id={p.id} big />{p.name}</button></li>)}
-          </ul>
-        )}
-        {!fresh ? (
-          <button type="button" className="btn" onClick={() => setFresh(true)}>I'm new here</button>
-        ) : (
-          <SaveForm
-            onSave={async (form) => {
-              const f = new FormData(form);
-              const name = String(f.get('name')).trim();
-              const id = formId(name);
-              const ok = await put('person', id, { name, line, needs: String(f.get('needs')).trim() || null }, id);
-              if (ok) setMe(id);
-              return ok;
-            }}
-          >
-            <PersonFields line={line} setLine={setLine} />
-            <button className="btn btn-go">Join the trip</button>
-          </SaveForm>
-        )}
+        <p className="gate-kicker">You're in, and this device will remember you</p>
+        <h1>Hi {person.name}</h1>
+        <SaveForm
+          onSave={async (form) => {
+            const f = new FormData(form);
+            const now = { name: String(f.get('name')).trim(), line, needs: String(f.get('needs')).trim() || null };
+            const ok = await put('person', person.id, changed(person, now));
+            if (ok) onDone();
+            return ok;
+          }}
+        >
+          <PersonFields name={person.name} needs={person.needs} line={line} setLine={setLine} />
+          <button className="btn btn-go">Next: when are you in town?</button>
+        </SaveForm>
       </div>
     </main>
   );

@@ -7,17 +7,17 @@ export class SetupError extends Error {}
 export const MIN_PASSCODE = 10;
 
 /**
- * The group's shared code, or null when none is set: then the site is open to
- * anyone with the address. One that's set but guessable locks it shut, because
- * whoever set it thinks it's protecting something.
+ * The code people need to make an account, or null when none is set: then
+ * anyone with the address can. One that's set but guessable locks the site
+ * shut, because whoever set it thinks it's protecting something.
  */
 export function passcode(): string | null {
   const code = getSecret('TRIP_PASSCODE')?.trim();
   if (!code) return null;
   if (!import.meta.env.DEV && code.length < MIN_PASSCODE) {
-    throw new SetupError(`TRIP_PASSCODE is too short to protect a public site. Use at least ${MIN_PASSCODE} characters, or remove it to leave the site open, then redeploy.`);
+    throw new SetupError(`TRIP_PASSCODE is too short to protect a public site. Use at least ${MIN_PASSCODE} characters, or remove it to let anyone with the address make an account, then redeploy.`);
   }
-  // It travels in an HTTP header, which can't carry anything else.
+  // So it can be typed on anyone's phone.
   if (!/^[\x20-\x7e]+$/.test(code)) {
     throw new SetupError('TRIP_PASSCODE can only use plain English letters, numbers and symbols. Change it, then redeploy.');
   }

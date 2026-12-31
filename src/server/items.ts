@@ -57,6 +57,9 @@ function needs(kind: Kind, d: Record<string, any>, id: string): string[] {
   return out;
 }
 
+/** Two names are one person if only capitals, spaces or accents' typing differ. */
+export const sameName = (s: unknown): string => String(s ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+
 /**
  * What makes two items the same thing entered twice. Agents often add what's
  * already there, and two people with one name can't be told apart.
@@ -69,7 +72,7 @@ function sameness(kind: Kind, d: Record<string, any>): string | null {
     idea: [d.title, d.date],
   };
   const p = parts[kind];
-  return p ? JSON.stringify(p.map((x) => String(x ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim())) : null;
+  return p ? JSON.stringify(p.map(sameName)) : null;
 }
 
 export async function readAll(store: Store): Promise<Item[]> {
@@ -127,7 +130,7 @@ export async function save(
 
     const mustBe = pairedId(kind, valid);
     const tickOk = kind !== 'tick' || id === `${valid.todo}.${valid.person}` || id === `${valid.todo}.all`;
-    if ((mustBe && mustBe !== id) || !tickOk) throw new Refused(400, `That ${kind} belongs under a different id.`);
+    if ((mustBe && mustBe !== id) || !tickOk || (kind === 'photo' && !id.startsWith(`${valid.idea}.`))) throw new Refused(400, `That ${kind} belongs under a different id.`);
 
     const before = new Set(cur ? needs(kind, cur, id) : []);
     for (const ref of needs(kind, valid, id)) {
@@ -197,4 +200,9 @@ export async function erase(store: Store, kind: string, id: string): Promise<voi
     return (kind === 'idea' && i.idea === id) || (kind === 'todo' && i.todo === id);
   });
   await store.erase([key, ...children.map(([k]) => k)]);
+  // Uploaded pictures go too: "for good" has to mean it.
+  const pictures = [raw, ...children.map(([, r]) => r)]
+    .map((r) => /^\/api\/photo\/(\w+)$/.exec(JSON.parse(r).src ?? '')?.[1])
+    .filter((p) => p !== undefined);
+  if (pictures.length) await store.dropPhotos(pictures);
 }

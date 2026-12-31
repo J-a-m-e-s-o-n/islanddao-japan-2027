@@ -4,9 +4,10 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { Item } from '../lib/schema.ts';
-import { matches, votesFor } from '../lib/trip.ts';
-import { cat, facts, mapsUrl, statusOf, whenOf } from './Ideas.tsx';
-import { Badges, Linked, useNames, usePeople, useTrip } from './ui.tsx';
+import { matches, photosOf, votesFor } from '../lib/trip.ts';
+import { cat, facts, statusOf, whenOf } from './Ideas.tsx';
+import { Photo } from './Photos.tsx';
+import { Badges, useNames, usePeople, useTrip } from './ui.tsx';
 
 type Idea = Item<'idea'>;
 type Value = 'want' | 'maybe' | 'pass';
@@ -19,7 +20,9 @@ export function Deck({ list, more }: { list: Idea[]; more: number }) {
   const { trip, me, put, del, openIdea, sheets } = useTrip();
   const names = useNames();
   const [last, setLast] = useState<{ idea: Idea; value: Value } | null>(null);
-  const [leaving, setLeaving] = useState<{ idea: Idea; value: Value; from: number } | null>(null);
+  const [leaving, setLeaving] = useState<{ idea: Idea; value: Value; from: number; shot: number } | null>(null);
+  /** What just happened is laid over the next card, so it gets out of the way. */
+  const [said, setSaid] = useState(false);
 
   // Friends' votes reorder the list. The card you're looking at stays put.
   const showing = useRef<string | undefined>(undefined);
@@ -27,10 +30,11 @@ export function Deck({ list, more }: { list: Idea[]; more: number }) {
   showing.current = top?.id;
   const next = list.find((i) => i !== top);
 
-  const vote = async (value: Value, from = 0) => {
+  const vote = async (value: Value, from = 0, shot = 0) => {
     if (!top) return;
-    setLeaving({ idea: top, value, from });
+    setLeaving({ idea: top, value, from, shot });
     setLast({ idea: top, value });
+    setSaid(true);
     // If it doesn't save, the card comes back by itself and a message says why.
     if (!(await put('vote', `${top.id}.${me}`, { idea: top.id, person: me!, value }))) {
       setLast((l) => (l?.idea.id === top.id ? null : l));
@@ -41,6 +45,7 @@ export function Deck({ list, more }: { list: Idea[]; more: number }) {
     showing.current = last.idea.id;
     setLeaving(null);
     setLast(null);
+    setSaid(false);
     void del('vote', `${last.idea.id}.${me}`);
   };
 
@@ -60,11 +65,16 @@ export function Deck({ list, more }: { list: Idea[]; more: number }) {
   const others = last?.value === 'want' ? votesFor(trip, last.idea.id).want.filter((p) => p !== me) : [];
   const waiting = last ? votesFor(trip, last.idea.id).waiting.filter((p) => p !== me) : [];
   const both = matches(trip, me!);
+  useEffect(() => {
+    if (!said) return;
+    const timer = setTimeout(() => setSaid(false), others.length ? 9000 : 3500);
+    return () => clearTimeout(timer);
+  }, [said, last, others.length > 0]);
 
   return (
     <div className="deck">
       <div className="deck-cards">
-        {next && <div className="card card-next" inert aria-hidden="true"><Face idea={next} /></div>}
+        {next && <div className="card card-next" inert aria-hidden="true"><Face idea={next} shot={0} /></div>}
         {top ? (
           <Card key={top.id} idea={top} onVote={vote} />
         ) : (
@@ -75,30 +85,27 @@ export function Deck({ list, more }: { list: Idea[]; more: number }) {
         )}
         {leaving && (
           <div key={leaving.idea.id} className={`card card-leaving card-${leaving.value}`} style={{ '--from': `${leaving.from}px` } as React.CSSProperties} aria-hidden="true" inert onAnimationEnd={() => setLeaving(null)}>
-            <Face idea={leaving.idea} />
+            <Face idea={leaving.idea} shot={leaving.shot} />
             <Stamp dx={leaving.value === 'want' ? FAR : leaving.value === 'pass' ? -FAR : 0} />
           </div>
         )}
+        <div className="deck-said" role="status">
+          {said && last && (
+            <p className={others.length ? 'match' : 'aside'}>
+              {others.length > 0
+                ? <><b>It's a match!</b> {names([me!, ...others]).replace(/^y/, 'Y')} want {last.idea.title}. </>
+                : <>{last.value === 'want' ? 'Keen on' : last.value === 'pass' ? 'Passed on' : 'Maybe to'} {last.idea.title}. {waiting.length > 0 && `Still to swipe: ${names(waiting)}.`}</>}
+              {others.length > 0 && !last.idea.date && <button type="button" className="linkish" onClick={() => openIdea(last.idea.id)}>Pick a day</button>}
+            </p>
+          )}
+        </div>
       </div>
 
-      {top && (
-        <div className="deck-btns" role="group" aria-label={`Your vote on ${top.title}`}>
-          <button type="button" className="btn" onClick={() => vote('pass')}><span aria-hidden="true">← </span>Pass</button>
-          <button type="button" className="btn" onClick={() => vote('maybe')}>Maybe</button>
-          <button type="button" className="btn btn-go" onClick={() => vote('want')}>Keen<span aria-hidden="true"> →</span></button>
-        </div>
-      )}
-
-      <div className="deck-said" role="status">
-        {last && (
-          <p className={others.length ? 'match' : 'quiet'}>
-            {others.length > 0
-              ? <><b>It's a match!</b> You and {names(others)} want {last.idea.title}. </>
-              : <>{last.value === 'want' ? 'Keen on' : last.value === 'pass' ? 'Passed on' : 'Maybe to'} {last.idea.title}. {waiting.length > 0 && `Still to swipe: ${names(waiting)}. `}</>}
-            {others.length > 0 && !last.idea.date && <button type="button" className="linkish" onClick={() => openIdea(last.idea.id)}>Pick a day</button>}{' '}
-            <button type="button" className="linkish" onClick={undo}>Undo</button>
-          </p>
-        )}
+      <div className="deck-btns" role="group" aria-label={top ? `Your vote on ${top.title}` : 'Your last vote'}>
+        <button type="button" className="btn" disabled={!last} onClick={undo}>Undo</button>
+        {top && <button type="button" className="btn" onClick={() => vote('pass')}><span aria-hidden="true">←</span>Pass</button>}
+        {top && <button type="button" className="btn" onClick={() => vote('maybe')}>Maybe</button>}
+        {top && <button type="button" className="btn btn-go" onClick={() => vote('want')}>Keen<span aria-hidden="true">→</span></button>}
       </div>
 
       {!top && both.length > 0 && (
@@ -119,10 +126,11 @@ export function Deck({ list, more }: { list: Idea[]; more: number }) {
   );
 }
 
-function Card({ idea, onVote }: { idea: Idea; onVote: (v: Value, from: number) => void }) {
+function Card({ idea, onVote }: { idea: Idea; onVote: (v: Value, from: number, shot: number) => void }) {
   const { trip, openIdea } = useTrip();
-  const { name } = usePeople();
-  const talk = trip.comment.filter((c) => c.idea === idea.id);
+  const count = photosOf(trip, idea.id).length;
+  const [picked, setShot] = useState(0);
+  const shot = Math.min(picked, Math.max(0, count - 1));
   const [dx, setDx] = useState(0);
   const drag = useRef<{ id: number; x: number; y: number; at: number; on: boolean } | null>(null);
   const moved = useRef(false);
@@ -170,7 +178,7 @@ function Card({ idea, onVote }: { idea: Idea; onVote: (v: Value, from: number) =
         const x = e.clientX - d.x;
         const flick = Math.abs(x) > 30 && Math.abs(x) / Math.max(1, e.timeStamp - d.at) > FAST;
         drop();
-        if (Math.abs(x) > FAR || flick) onVote(x > 0 ? 'want' : 'pass', x);
+        if (Math.abs(x) > FAR || flick) onVote(x > 0 ? 'want' : 'pass', x, shot);
       }}
       onPointerCancel={drop}
       // Letting go over a link at the end of a swipe isn't a tap on it.
@@ -181,27 +189,41 @@ function Card({ idea, onVote }: { idea: Idea; onVote: (v: Value, from: number) =
         e.stopPropagation();
       }}
     >
-      <Face idea={idea} />
-      {talk.length > 0 && <p className="card-talk"><b>{name(talk.at(-1)!.person)}:</b> {talk.at(-1)!.text}</p>}
-      <p className="links">
-        <a href={mapsUrl(idea)} target="_blank" rel="noopener noreferrer">Google Maps</a>
-        {idea.link && <a href={idea.link} target="_blank" rel="noopener noreferrer">Website</a>}
-        <button type="button" className="linkish" onClick={() => openIdea(idea.id)}>{talk.length > 1 ? `All ${talk.length} comments` : 'Comment'}</button>
-      </p>
+      <Face idea={idea} shot={shot} />
+      {count > 1 ? (
+        <>
+          <button type="button" className="card-tap card-back" aria-label="Previous picture" disabled={shot === 0} onClick={() => setShot(shot - 1)} />
+          <button type="button" className="card-tap card-on" aria-label="Next picture" disabled={shot === count - 1} onClick={() => setShot(shot + 1)} />
+        </>
+      ) : (
+        <button type="button" className="card-tap" aria-label={`Details of ${idea.title}`} tabIndex={-1} onClick={() => openIdea(idea.id)} />
+      )}
+      <button type="button" className="card-more" onClick={() => openIdea(idea.id)}>Details</button>
       <Stamp dx={dx} />
     </article>
   );
 }
 
-function Face({ idea }: { idea: Idea }) {
+/** The picture fills the card, with the words over the bottom of it. */
+function Face({ idea, shot }: { idea: Idea; shot: number }) {
+  const { trip } = useTrip();
+  const { name } = usePeople();
+  const photos = photosOf(trip, idea.id);
+  const talk = trip.comment.filter((c) => c.idea === idea.id).at(-1);
   return (
     <>
-      <div className="card-head">
-        <span className="card-glyph" aria-hidden="true">{cat(idea.category).glyph}</span>
+      <span className="card-glyph" aria-hidden="true">{cat(idea.category).glyph}</span>
+      {photos[shot] && <Photo src={photos[shot].src} alt={photos.length > 1 ? `Picture ${shot + 1} of ${photos.length}` : ''} />}
+      {/* Fetched early, so tapping on doesn't wait. */}
+      {photos[shot + 1] && <span className="card-soon" aria-hidden="true"><Photo src={photos[shot + 1].src} /></span>}
+      {photos.length > 1 && <span className="card-dots" aria-hidden="true">{photos.map((p, n) => <i key={p.id} className={n === shot ? 'on' : ''} />)}</span>}
+      <div className="card-over">
         <h2>{idea.title}</h2>
+        <p className="card-facts">{[cat(idea.category).label, whenOf(idea), facts(idea, !!idea.date), statusOf(idea)].filter(Boolean).join(' · ')}</p>
+        {idea.notes && <p className="card-notes">{idea.notes}</p>}
+        {/* With a picture to look at, what friends said waits in the details. */}
+        {talk && !photos.length && <p className="card-notes"><b>{name(talk.person)}:</b> {talk.text}</p>}
       </div>
-      <p className="facts">{[cat(idea.category).label, whenOf(idea), facts(idea, !!idea.date), statusOf(idea)].filter(Boolean).join(' · ')}</p>
-      {idea.notes && <p className="card-notes"><Linked text={idea.notes} /></p>}
     </>
   );
 }

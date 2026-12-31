@@ -5,7 +5,7 @@ import { Activity } from './Info.tsx';
 import { Badge, Badges, useNames, usePeople, useTrip } from './ui.tsx';
 
 export default function Home() {
-  const { trip, me, today, go, openIdea, open } = useTrip();
+  const { trip, me, today, go, openIdea, invite } = useTrip();
   const { name } = usePeople();
   const names = useNames();
   const todo = nudges(trip, me!, today);
@@ -32,6 +32,7 @@ export default function Home() {
     <>
       <section className="board" aria-label="Next up">
         <header>
+          <button type="button" className="board-me" onClick={() => go('info')}><Badge id={me!} />{name(me!)}</button>
           <h1>{away > 0 ? `${away} ${away === 1 ? 'day' : 'days'} to go` : today <= EVENT.end ? long(today) : 'That was the trip'}</h1>
           <p>{now.length > 0 ? `In town today: ${names(now)}` : `${EVENT.name} · Tokyo · 1–19 March 2027`}</p>
         </header>
@@ -77,7 +78,7 @@ export default function Home() {
         <section className="panel">
           <h2>All here together</h2>
           {trip.person.length < 2 ? (
-            <p className="quiet">You're the only one here so far. Send your friends this site's address{open ? '' : ' and the passcode'}.</p>
+            <p className="quiet">You're the only one here so far. Send your friends this site's address{invite ? ' and the group code' : ''}, and they'll make their own account.</p>
           ) : together.length > 0 ? (
             <p className="big-line">{runs(together)}<small>{together.length} {together.length === 1 ? 'day' : 'days'}. Good for the big group plans.</small></p>
           ) : (

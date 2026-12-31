@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { long, WD } from '../lib/dates.ts';
 import { CATEGORIES, SLOTS, type Category, type Item } from '../lib/schema.ts';
-import { dayTrouble, bestDays, doubleBooked, going, lastDay, move, score, sortTime, toVote, votesFor } from '../lib/trip.ts';
+import { dayTrouble, bestDays, doubleBooked, going, lastDay, move, photosOf, score, sortTime, toVote, votesFor } from '../lib/trip.ts';
 import { changed, newId, type Change } from './client.ts';
+import { Gallery, Photo, photoId, PhotoPicker } from './Photos.tsx';
 import { Deck } from './Swipe.tsx';
 import { Badge, Badges, Field, Linked, PersonSelect, read, SaveForm, Sheet, useFormId, useNames, usePeople, useTrip } from './ui.tsx';
 
@@ -64,8 +65,14 @@ export default function Ideas() {
 
   return (
     <>
-      <header className="page-head">
+      <header className="page-head ideas-head">
         <h1>Ideas</h1>
+        {used.length > 1 && (
+          <select aria-label="Category" value={category ?? ''} onChange={(e) => setCategory((e.target.value || null) as Category | null)}>
+            <option value="">All kinds</option>
+            {used.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+          </select>
+        )}
         <button type="button" className="btn btn-go" onClick={() => setAdding(true)}>Add an idea</button>
       </header>
       <div className="filters">
@@ -74,12 +81,6 @@ export default function Ideas() {
           <button type="button" aria-pressed={show === 'vote'} onClick={() => setShow('vote')}>Swipe{waiting.length > 0 && ` (${waiting.length})`}</button>
           <button type="button" aria-pressed={show === 'planned'} onClick={() => setShow('planned')}>On the calendar</button>
         </fieldset>
-        {used.length > 1 && (
-          <select aria-label="Category" value={category ?? ''} onChange={(e) => setCategory((e.target.value || null) as Category | null)}>
-            <option value="">All kinds</option>
-            {used.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
-          </select>
-        )}
       </div>
 
       {show === 'vote' && trip.idea.length > 0 ? (
@@ -95,7 +96,7 @@ export default function Ideas() {
             return (
               <li key={i.id} className="idea">
                 <button type="button" className="idea-open" onClick={() => openIdea(i.id)}>
-                  <span className="glyph" aria-hidden="true">{cat(i.category).glyph}</span>
+                  <span className="glyph" aria-hidden="true">{cat(i.category).glyph}{photosOf(trip, i.id)[0] && <Photo src={photosOf(trip, i.id)[0].src} lazy />}</span>
                   <span>
                     <b>{i.title}</b>
                     <small>{[whenOf(i), facts(i, !!i.date), talk && `${talk} ${talk === 1 ? 'comment' : 'comments'}`].filter(Boolean).join(' · ') || cat(i.category).label}</small>
@@ -120,6 +121,7 @@ export function IdeaForm({ idea: now, date, onDone }: { idea?: Idea; date?: stri
   const { trip, me, put } = useTrip();
   const [title, setTitle] = useState(idea?.title ?? '');
   const [book, setBook] = useState(!!idea?.needsBooking);
+  const [pictures, setPictures] = useState<string[]>([]);
   const words = title.trim().toLowerCase();
   const twin = !idea && words.length > 3 && trip.idea.find((i) => i.title.toLowerCase().includes(words) || words.includes(i.title.toLowerCase()));
 
@@ -138,6 +140,7 @@ export function IdeaForm({ idea: now, date, onDone }: { idea?: Idea; date?: stri
         } as Change<'idea'>;
         const id = formId(v.title);
         if (!(await put('idea', id, changed(idea, change)))) return false;
+        for (const src of pictures) void put('photo', photoId(id, src), { idea: id, src });
         // Suggesting something counts as being keen on it.
         if (!idea && v.category !== 'event') void put('vote', `${id}.${me}`, { idea: id, person: me!, value: 'want' });
         onDone();
@@ -148,6 +151,13 @@ export function IdeaForm({ idea: now, date, onDone }: { idea?: Idea; date?: stri
         <input name="title" required maxLength={120} value={title} onChange={(e) => setTitle(e.target.value)} autoFocus={!idea} />
       </Field>
       {twin && <p className="warn">Already on the list: {twin.title}</p>}
+      {/* An idea that exists has its pictures in its own sheet. */}
+      {!idea && (
+        <div className="field">
+          {pictures.length > 0 && <ul className="picked">{pictures.map((src) => <li key={src}><Photo src={src} /><button type="button" aria-label="Remove this picture" onClick={() => setPictures((p) => p.filter((x) => x !== src))}>×</button></li>)}</ul>}
+          <PhotoPicker onAdd={(src) => setPictures((p) => (p.includes(src) ? p : [...p, src]))} />
+        </div>
+      )}
       <div className="row">
         <Field label="Kind">
           <select name="category" defaultValue={idea?.category ?? 'food'}>
@@ -238,6 +248,7 @@ export function IdeaSheet({ id, onClose }: { id: string; onClose: () => void }) 
         <IdeaForm idea={idea} onDone={() => setEditing(false)} />
       ) : (
         <>
+          <Gallery idea={idea} />
           {idea.date && <p className="sheet-when">{whenOf(idea)}{statusOf(idea) && <em className={idea.bookedBy ? 'tag tag-ok' : 'tag'}>{statusOf(idea)}</em>}</p>}
           {idea.date && trouble(idea.date)}
           <p className="facts">{[cat(idea.category).label, facts(idea, !!idea.date)].filter(Boolean).join(' · ')}</p>

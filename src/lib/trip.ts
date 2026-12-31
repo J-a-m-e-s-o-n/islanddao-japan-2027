@@ -7,7 +7,7 @@ export type Trip = { [K in Kind]: Item<K>[] };
 
 const EMPTY = (): Trip => ({
   person: [], days: [], travel: [], stay: [], idea: [], vote: [], rsvp: [],
-  comment: [], expense: [], todo: [], tick: [], note: [],
+  comment: [], expense: [], todo: [], tick: [], note: [], photo: [],
 });
 
 /** Group live items by kind, oldest first. Deleted ones are left out. */
@@ -238,6 +238,9 @@ export function bestDays(trip: Trip, idea: Item<'idea'>, today: string, limit = 
     .sort((a, b) => b.score - a.score || a.date.localeCompare(b.date))
     .slice(0, limit);
 }
+
+/** Pictures of an idea, first added first. */
+export const photosOf = (trip: Trip, idea: string): Item<'photo'>[] => trip.photo.filter((p) => p.idea === idea);
 
 /** What's wrong with doing this on that day, for whoever is choosing it. */
 export function dayTrouble(trip: Trip, idea: Item<'idea'>, day: string) {
