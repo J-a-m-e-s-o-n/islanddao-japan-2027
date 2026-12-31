@@ -149,6 +149,8 @@ export function useTripData() {
   const session = useRef(0);
   /** What the server last had, for items with a change on its way. */
   const confirmed = useRef(new Map<string, Item | undefined>());
+  /** The server stopped answering, so what's queued behind is given up at once. */
+  const gone = useRef(false);
   const offlineRef = useRef(offline);
   offlineRef.current = offline;
 
@@ -251,7 +253,16 @@ export function useTripData() {
         confirmed.current.set(key, snapRef.current?.items.find((i) => `${i.kind}:${i.id}` === key));
       }
       patch(key, optimistic);
-      const run = line.current.catch(() => {}).then(call);
+      const run = line.current.catch(() => {}).then(async () => {
+        // Otherwise ten quick swipes each wait out their own timeout.
+        if (gone.current) throw new ApiError(0, "Couldn't reach the server.");
+        try {
+          return await call();
+        } catch (e) {
+          if ((e as ApiError).status === 0) gone.current = true;
+          throw e;
+        }
+      });
       line.current = run;
       latest.current.set(key, run);
       let ok = true;
@@ -272,6 +283,7 @@ export function useTripData() {
       }
       writing.current--;
       if (writing.current === 0) {
+        gone.current = false;
         latest.current.clear();
         confirmed.current.clear();
         setTimeout(refresh, 0);

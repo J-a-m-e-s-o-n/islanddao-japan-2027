@@ -273,7 +273,7 @@ const NOUN: Record<Kind, string> = {
 function Deleted() {
   const { items, restore, erase } = useTrip();
   const gone = items
-    .filter((i) => i.deletedAt && !MINOR.includes(i.kind) && i.kind !== 'days')
+    .filter((i) => i.deletedAt && (i.kind === 'photo' || !MINOR.includes(i.kind)) && i.kind !== 'days')
     .sort((a, b) => b.deletedAt!.localeCompare(a.deletedAt!)) as any[];
   if (gone.length === 0) return null;
   return (
@@ -281,7 +281,7 @@ function Deleted() {
       <h2>Deleted</h2>
       <ul className="plain">
         {gone.map((i) => {
-          const label = String(i.title ?? i.name ?? i.text);
+          const label = i.kind === 'photo' ? `Picture of ${(items.find((x) => x.kind === 'idea' && x.id === i.idea) as any)?.title ?? 'an idea'}` : String(i.title ?? i.name ?? i.text);
           return (
             <li key={`${i.kind}${i.id}`} className="line-item">
               <span><b>{label}</b><small>{NOUN[i.kind as Kind]}, deleted {ago(i.deletedAt)}</small></span>

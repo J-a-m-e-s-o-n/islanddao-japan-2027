@@ -5,11 +5,15 @@ import { photosOf } from '../lib/trip.ts';
 import { ApiError, idFor, upload } from './client.ts';
 import { useTrip } from './ui.tsx';
 
-/** A picture that won't load is left out, so whatever is behind it shows. */
-export function Photo({ src, alt = '', lazy }: { src: string; alt?: string; lazy?: boolean }) {
+/**
+ * A picture that won't load is left out, so whatever is behind it shows.
+ * With `onBad`, leaving it out is up to whoever asked.
+ */
+export function Photo({ src, alt = '', lazy, onBad }: { src: string; alt?: string; lazy?: boolean; onBad?: (src: string) => void }) {
   const [bad, setBad] = useState('');
   if (bad === src) return null;
-  return <img src={src} alt={alt} loading={lazy ? 'lazy' : undefined} decoding="async" draggable={false} referrerPolicy="no-referrer" onError={() => setBad(src)} />;
+  // Keyed, or the last picture stays up under the new words until this one loads.
+  return <img key={src} src={src} alt={alt} loading={lazy ? 'lazy' : undefined} decoding="async" draggable={false} referrerPolicy="no-referrer" onError={() => (onBad ?? setBad)(src)} />;
 }
 
 /** Longest side in pixels, then how hard to squeeze until it fits. */
@@ -46,24 +50,32 @@ async function shrink(file: File): Promise<Blob> {
   throw new ApiError(0, `Couldn't read ${file.name || 'that picture'}. Try a JPEG or PNG.`);
 }
 
-/** Pick from the phone or paste an address. Hands back where each one lives. */
-export function PhotoPicker({ onAdd }: { onAdd: (src: string) => void }) {
+/**
+ * Pick from the phone or paste an address. Hands back where each one lives, or
+ * with `onHold` the picture itself, to send once there's an idea to put it on.
+ */
+export function PhotoPicker({ onAdd, onHold, onBusy }: { onAdd: (src: string) => void; onHold?: (picture: Blob) => void; onBusy?: (busy: boolean) => void }) {
   const { setToast, offline } = useTrip();
   const [busy, setBusy] = useState(0);
   const [paste, setPaste] = useState(false);
   const address = useRef<HTMLInputElement>(null);
 
   const take = async (files: File[]) => {
-    if (offline) return setToast({ bad: true, text: "You're offline, so pictures can't be added yet." });
+    if (offline && !onHold) return setToast({ bad: true, text: "You're offline, so pictures can't be added yet." });
+    if (files.length === 0) return;
     setBusy(files.length);
+    onBusy?.(true);
     for (const f of files) {
       try {
-        onAdd(await upload(await shrink(f)));
+        const small = await shrink(f);
+        if (onHold) onHold(small);
+        else onAdd(await upload(small));
       } catch (e) {
         setToast({ bad: true, text: `Picture not added. ${(e as Error).message}` });
       }
       setBusy((n) => n - 1);
     }
+    onBusy?.(false);
   };
   const addAddress = () => {
     const src = address.current!.value.trim();
@@ -102,24 +114,32 @@ export const photoId = (idea: string, src: string) => `${idea}.${idFor('p', src)
 
 /** All of an idea's pictures, side by side, with a way to add and remove. */
 export function Gallery({ idea }: { idea: Item<'idea'> }) {
-  const { trip, put, del } = useTrip();
+  const { trip, items, put, del, restore } = useTrip();
   const photos = photosOf(trip, idea.id);
+  const add = (src: string) => {
+    const id = photoId(idea.id, src);
+    // Taken off before, and now somebody wants it back.
+    if (items.some((i) => i.kind === 'photo' && i.id === id && i.deletedAt)) void restore('photo', id);
+    else void put('photo', id, { idea: idea.id, src });
+  };
   return (
-    <section className="gallery-box">
+    // What's added here is saved at once, so it's not something the sheet should warn about losing.
+    <section className="gallery-box" onInput={(e) => e.stopPropagation()}>
       {photos.length > 0 && (
         <ul className="gallery" aria-label={`Pictures of ${idea.title}`} tabIndex={0}>
           {photos.map((p, n) => (
             <li key={p.id}>
-              <Photo src={p.src} alt={`${idea.title}, picture ${n + 1} of ${photos.length}`} />
+              <i>Didn't load</i>
+              <a href={p.src} target="_blank" rel="noopener noreferrer"><Photo src={p.src} alt={`${idea.title}, picture ${n + 1} of ${photos.length}. Opens the whole picture`} lazy={n > 1} /></a>
               <span>
                 {p.link && <a href={p.link} target="_blank" rel="noopener noreferrer">From {new URL(p.link).hostname.replace(/^www\./, '')}</a>}
-                <button type="button" aria-label={`Remove picture ${n + 1}`} onClick={() => del('photo', p.id)}>Remove</button>
+                <button type="button" aria-label={`Remove picture ${n + 1}`} onClick={() => del('photo', p.id, 'the picture')}>Remove</button>
               </span>
             </li>
           ))}
         </ul>
       )}
-      <PhotoPicker onAdd={(src) => void put('photo', photoId(idea.id, src), { idea: idea.id, src })} />
+      <PhotoPicker onAdd={add} />
     </section>
   );
 }
