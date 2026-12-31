@@ -218,6 +218,32 @@ td[class^='x-'] .stop::before { left: calc(50% - 1rem - 1px); right: calc(50% - 
 .votes button:hover { background: #f0f3f3; }
 .votes button[aria-pressed='true'] { background: var(--ink); color: #fff; }
 .votes .badge { width: 1.45rem; height: 1.45rem; font-size: 0.62rem; }
+
+/* --- Swiping -------------------------------------------------------------- */
+.deck { display: grid; gap: 1rem; width: min(26rem, 100%); margin: 0 auto; }
+.deck-cards { display: grid; }
+.card { grid-area: 1 / 1; display: grid; gap: 0.6rem; align-content: start; min-width: 0; min-height: 17.5rem; padding: 1.4rem; background: var(--sign); border: 1px solid var(--rule); border-radius: 12px; position: relative; }
+.card h2 { font-size: 1.6rem; font-weight: 800; line-height: 1.2; overflow-wrap: anywhere; }
+.card-head { display: flex; gap: 0.8rem; align-items: center; }
+.card-head h2 { min-width: 0; }
+.card-glyph { font-size: 2.8rem; line-height: 1.1; }
+.card-notes { overflow-wrap: anywhere; white-space: pre-line; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.card .links { margin-top: auto; }
+.card-talk { padding-left: 0.7rem; border-left: 3px solid var(--rule); font-size: 0.92rem; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; flex: none; overflow: hidden; }
+.news small { display: block; overflow-wrap: anywhere; }
+.card-top { z-index: 1; cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none; display: flex; flex-direction: column; box-shadow: 0 4px 14px rgb(20 24 27 / 0.12); }
+.card-held { cursor: grabbing; }
+.card-next { scale: 0.96; translate: 0 0.7rem; overflow: hidden; height: 0; min-height: 100%; }
+.card-done { align-content: center; justify-items: center; text-align: center; min-height: 10rem; }
+.card-leaving { display: none; z-index: 2; pointer-events: none; }
+.stamp { position: absolute; top: 1.2rem; padding: 0.1rem 0.8rem; border: 3px solid var(--ink); border-radius: var(--r); font-size: 1.5rem; font-weight: 800; }
+.stamp-want { right: 1.2rem; rotate: 8deg; background: var(--exit); }
+.stamp-pass { right: 1.2rem; rotate: -8deg; background: var(--ink); color: #fff; }
+.deck-btns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.6rem; }
+.deck-btns .btn { min-height: 3.2rem; font-size: 1rem; gap: 0.4rem; }
+.deck-said { min-height: 3.2rem; text-align: center; }
+.match { background: var(--ink); color: #fff; border-radius: var(--r); padding: 0.7rem 0.9rem; }
+
 .sheet .votes { border: 1px solid var(--rule); border-radius: var(--r); overflow: hidden; }
 
 /* --- Plan ------------------------------------------------------------------ */
@@ -336,4 +362,11 @@ td[class^='x-'] .stop::before { left: calc(50% - 1rem - 1px); right: calc(50% - 
 }
 @media (prefers-reduced-motion: no-preference) {
   .stop::after { transition: scale 0.12s; }
+  .card-top:not(.card-held) { transition: transform 0.2s; }
+  .card-leaving { display: grid; animation: 0.28s ease-in forwards leave-up; }
+  .card-want { animation-name: leave-right; }
+  .card-pass { animation-name: leave-left; }
 }
+@keyframes leave-right { from { transform: translateX(var(--from)) rotate(0deg); } to { transform: translateX(60vw) rotate(20deg); opacity: 0; } }
+@keyframes leave-left { from { transform: translateX(var(--from)); } to { transform: translateX(-60vw) rotate(-20deg); opacity: 0; } }
+@keyframes leave-up { to { transform: translateY(-6rem); opacity: 0; } }

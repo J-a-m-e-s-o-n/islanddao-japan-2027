@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { ALMANAC, EVENT, addDays, daysBetween, long, runs } from '../lib/dates.ts';
-import { bedlessNights, dayTrouble, everyoneDays, going, hasSetDays, isOn, lastDay, nudges, sortTime, whoIsIn } from '../lib/trip.ts';
+import { bedlessNights, catchUp, dayTrouble, everyoneDays, going, hasSetDays, isOn, lastDay, nudges, sortTime, whoIsIn } from '../lib/trip.ts';
 import { Activity } from './Info.tsx';
 import { Badge, Badges, useNames, usePeople, useTrip } from './ui.tsx';
 
@@ -51,6 +52,8 @@ export default function Home() {
         )}
         {soon.map((a) => <p key={a.label} className="board-note">{long(a.date)}: {a.label}</p>)}
       </section>
+
+      <CatchUp />
 
       <div className="cols">
         <section className="panel">
@@ -112,5 +115,47 @@ export default function Home() {
         </section>
       </div>
     </>
+  );
+}
+
+/** What friends said and changed since you last looked, one row per idea. */
+function CatchUp() {
+  const { trip, log, me, openIdea } = useTrip();
+  const { name } = usePeople();
+  const names = useNames();
+  const key = `islanddao-trip-read.${me}`;
+  const [read, setRead] = useState<Record<string, string>>(() => {
+    try { return JSON.parse(localStorage.getItem(key) ?? '{}') ?? {}; } catch { return {}; }
+  });
+  const joined = trip.person.find((p) => p.id === me)!.createdAt;
+  const news = catchUp(trip, log, me!, (id) => read[id] ?? joined);
+  if (news.length === 0) return null;
+  const mark = (rows: typeof news) => {
+    const next = { ...read, ...Object.fromEntries(rows.map((n) => [n.idea.id, n.at])) };
+    setRead(next);
+    try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* private mode: it just shows again */ }
+  };
+  return (
+    <section className="panel">
+      <h2>Catch up</h2>
+      <ul className="nudges news">
+        {news.map((n) => {
+          const last = n.comments.at(-1);
+          return (
+            <li key={n.idea.id}>
+              <button type="button" onClick={() => (mark([n]), openIdea(n.idea.id))}>
+                <span>
+                  <b>{n.idea.title}</b>
+                  {n.change && <small>{n.change.charAt(0).toUpperCase() + n.change.slice(1)}</small>}
+                  {n.keen.length > 0 && <small>{names(n.keen)} {n.keen.length === 1 ? 'is' : 'are'} keen</small>}
+                  {last && <small>{name(last.person)}: “{last.text}”{n.comments.length > 1 && ` and ${n.comments.length - 1} more`}</small>}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <button type="button" className="btn btn-quiet" onClick={() => mark(news)}>Mark all as read</button>
+    </section>
   );
 }

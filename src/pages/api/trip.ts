@@ -1,5 +1,6 @@
 import { feedToken, gate, json, route } from '../../server/auth.ts';
 import { getStore, passcode } from '../../server/config.ts';
+import { recent } from '../../lib/trip.ts';
 import { readAll } from '../../server/items.ts';
 
 export const prerender = false;
@@ -12,6 +13,6 @@ export const GET = route(async (ctx) => {
   // Read before the items: at worst the client re-fetches once too often.
   const rev = await store.rev();
   if (ctx.url.searchParams.get('rev') === String(rev)) return json({ rev });
-  const [items, log] = await Promise.all([readAll(store), store.log(80)]);
-  return json({ rev, items, log, feed: `/api/calendar/${feedToken()}.ics`, open: passcode() === null });
+  const [items, log] = await Promise.all([readAll(store), store.log(400)]);
+  return json({ rev, items, log: recent(log), feed: `/api/calendar/${feedToken()}.ics`, open: passcode() === null });
 });
