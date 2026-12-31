@@ -7,7 +7,7 @@ export type View = 'home' | 'days' | 'ideas' | 'plan' | 'todos' | 'money' | 'inf
 
 interface Ctx extends TripData {
   today: string;
-  /** A page, `vote`, or `plan/<idea>`. */
+  /** A page, `vote`, `stays`, or `plan/<idea>`. */
   go: (to: string) => void;
   openIdea: (id: string) => void;
   /** Open sheets. A message has to be drawn inside the top one to be seen. */
@@ -126,6 +126,7 @@ export function useFormId(existing?: string) {
  * actually worked. `onSave` returns whether it did.
  */
 export function SaveForm({ onSave, className = 'form', children }: { onSave: (form: HTMLFormElement) => Promise<boolean>; className?: string; children: ReactNode }) {
+  const { setToast } = useTrip();
   const [busy, setBusy] = useState(false);
   return (
     <form
@@ -135,6 +136,8 @@ export function SaveForm({ onSave, className = 'form', children }: { onSave: (fo
         e.preventDefault();
         if (busy) return;
         setBusy(true);
+        // What was wrong last time may be fixed now.
+        setToast(null);
         const ok = await onSave(e.currentTarget);
         // On success the sheet has usually gone, and this with it.
         if (!ok) setBusy(false);

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { long, WD } from '../lib/dates.ts';
+import { long, short, WD } from '../lib/dates.ts';
 import { CATEGORIES, SLOTS, type Category, type Item } from '../lib/schema.ts';
-import { dayTrouble, bestDays, doubleBooked, going, lastDay, move, photosOf, score, sortTime, toVote, votesFor } from '../lib/trip.ts';
+import { dayTrouble, bestDays, byArea, nearby, doubleBooked, going, lastDay, move, photosOf, score, sortTime, toVote, votesFor } from '../lib/trip.ts';
 import { changed, newId, upload, type Change } from './client.ts';
 import { Gallery, Photo, photoId, PhotoPicker } from './Photos.tsx';
+import Stays, { BookStay, Fit } from './Stays.tsx';
 import { Deck } from './Swipe.tsx';
-import { Badge, Badges, Field, Linked, PersonSelect, read, SaveForm, Sheet, useFormId, useNames, usePeople, useTrip } from './ui.tsx';
+import { Badge, Badges, Field, Linked, PersonSelect, read, SaveForm, Sheet, useFormId, useNames, usePeople, useTrip, yen } from './ui.tsx';
 
 type Idea = Item<'idea'>;
 const VOTES = [
@@ -23,6 +24,14 @@ const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 export function VoteRow({ idea }: { idea: Idea }) {
   const { trip, me, put, del } = useTrip();
   const v = votesFor(trip, idea.id);
+  if (idea.category === 'stay' && !trip.person.find((p) => p.id === me)?.sharing) {
+    return (
+      <div className="votes-ask">
+        <Badges ids={v.want} />
+        <button type="button" className="linkish" onClick={() => put('person', me!, { sharing: true })}>I want to share, so let me vote</button>
+      </div>
+    );
+  }
   return (
     <div className="votes" role="group" aria-label={`Your vote on ${idea.title}`}>
       {VOTES.map(({ value, label }) => {
@@ -39,8 +48,11 @@ export function VoteRow({ idea }: { idea: Idea }) {
   );
 }
 
-export const facts = (i: Idea, dated = false) =>
-  [i.area, i.cost && '¥'.repeat(i.cost), !dated && i.slot && SLOTS.find((s) => s.key === i.slot)!.label, i.closed?.length && `Shut ${i.closed.map((d) => WD[d]).join(', ')}`].filter(Boolean).join(' · ');
+export const facts = (i: Idea, dated = false, noArea = false) =>
+  i.category === 'stay' ? [
+    i.area, i.from && i.to && `${short(i.from)} to ${short(i.to)}`, i.yen && `${yen(i.yen)} in all`, i.sleeps && `Sleeps ${i.sleeps}`,
+  ].filter(Boolean).join(' · ') :
+  [!noArea && i.area, i.cost && '¥'.repeat(i.cost), !dated && i.slot && SLOTS.find((s) => s.key === i.slot)!.label, i.closed?.length && `Shut ${i.closed.map((d) => WD[d]).join(', ')}`].filter(Boolean).join(' · ');
 
 export const statusOf = (i: Idea) =>
   i.bookedBy ? 'Booked' : i.needsBooking ? (i.bookBy ? `Book by ${long(i.bookBy).slice(4)}` : 'Needs booking') : '';
@@ -53,14 +65,16 @@ export default function Ideas() {
   const { trip, me, today, openIdea } = useTrip();
   const [adding, setAdding] = useState(false);
   const [wanted, setCategory] = useState<Category | null>(null);
-  const used = CATEGORIES.filter((c) => trip.idea.some((i) => i.category === c.key));
-  // The last idea of a kind can go while it's picked, and its choice with it.
-  const category = used.length > 1 && used.some((c) => c.key === wanted) ? wanted : null;
   const waiting = toVote(trip, me!, today);
   // Anything new to vote on comes first, one card at a time.
-  const [show, setShow] = useState<'open' | 'vote' | 'planned'>(() => (location.hash === '#vote' || waiting.length > 0 ? 'vote' : 'open'));
+  const [show, setShow] = useState<'open' | 'vote' | 'planned' | 'stays'>(() => (location.hash === '#stays' ? 'stays' : location.hash === '#vote' || waiting.length > 0 ? 'vote' : 'open'));
+  // Places to stay have a list of their own, but are swiped along with the rest.
+  const listed = trip.idea.filter((i) => i.category !== 'stay' || (show === 'vote' && waiting.includes(i)));
+  const used = CATEGORIES.filter((c) => listed.some((i) => i.category === c.key));
+  // The last idea of a kind can go while it's picked, and its choice with it.
+  const category = used.length > 1 && used.some((c) => c.key === wanted) ? wanted : null;
 
-  const list = trip.idea
+  const list = listed
     .filter((i) => (show === 'planned' ? !!i.date : show === 'vote' ? waiting.includes(i) : !i.date))
     .filter((i) => !category || i.category === category)
     .sort((a, b) => (show === 'planned' ? Number(lastDay(a)! < today) - Number(lastDay(b)! < today) || (a.date! + sortTime(a)).localeCompare(b.date! + sortTime(b)) : score(trip, b.id) - score(trip, a.id) || b.createdAt.localeCompare(a.createdAt)));
@@ -69,31 +83,37 @@ export default function Ideas() {
     <>
       <header className="page-head ideas-head">
         <h1>Ideas</h1>
-        {used.length > 1 && (
+        {used.length > 1 && show !== 'stays' && (
           <select aria-label="Category" value={category ?? ''} onChange={(e) => setCategory((e.target.value || null) as Category | null)}>
             <option value="">All kinds</option>
             {used.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
           </select>
         )}
-        <button type="button" className="btn btn-go" onClick={() => setAdding(true)}>Add an idea</button>
+        <button type="button" className="btn btn-go" onClick={() => setAdding(true)}>{show === 'stays' ? 'Add a place' : 'Add an idea'}</button>
       </header>
       <div className="filters">
         <fieldset className="seg" aria-label="Show">
           <button type="button" aria-pressed={show === 'open'} onClick={() => setShow('open')}>No day yet</button>
           <button type="button" aria-pressed={show === 'vote'} onClick={() => setShow('vote')}>Swipe{waiting.length > 0 && ` (${waiting.length})`}</button>
-          <button type="button" aria-pressed={show === 'planned'} onClick={() => setShow('planned')}>On the calendar</button>
+          <button type="button" aria-pressed={show === 'planned'} onClick={() => setShow('planned')}>Planned</button>
+          <button type="button" aria-pressed={show === 'stays'} onClick={() => setShow('stays')}>Stays</button>
         </fieldset>
       </div>
 
-      {show === 'vote' && trip.idea.length > 0 ? (
+      {show === 'stays' ? (
+        <Stays onAdd={() => setAdding(true)} />
+      ) : show === 'vote' && trip.idea.length > 0 ? (
         <Deck key={category} list={list} more={waiting.length - list.length} />
       ) : list.length === 0 ? (
         <p className="empty">
           {show === 'planned' ? 'Nothing has a day yet. Open an idea to pick one.' : trip.idea.length ? 'Nothing here with that filter.' : 'Add the first place you want to eat, see or do. Everyone can vote on it.'}
         </p>
       ) : (
+        (show === 'open' ? byArea(list) : [{ area: '', ideas: list }]).map((g, _, all) => (
+        <section key={g.area} className="area">
+        {(g.area || all.length > 1) && <h2>{g.area || 'No area yet'} <small>{g.ideas.length}</small></h2>}
         <ul className="ideas">
-          {list.map((i) => {
+          {g.ideas.map((i) => {
             const talk = trip.comment.filter((c) => c.idea === i.id).length;
             return (
               <li key={i.id} className="idea">
@@ -101,7 +121,7 @@ export default function Ideas() {
                   <span className="glyph" aria-hidden="true">{cat(i.category).glyph}{photosOf(trip, i.id)[0] && <Photo src={photosOf(trip, i.id)[0].src} lazy />}</span>
                   <span>
                     <b>{i.title}</b>
-                    <small>{[whenOf(i), facts(i, !!i.date), talk && `${talk} ${talk === 1 ? 'comment' : 'comments'}`].filter(Boolean).join(' · ') || cat(i.category).label}</small>
+                    <small>{[whenOf(i), facts(i, !!i.date, show === 'open'), talk && `${talk} ${talk === 1 ? 'comment' : 'comments'}`].filter(Boolean).join(' · ') || cat(i.category).label}</small>
                   </span>
                   {statusOf(i) && <em className={i.bookedBy ? 'tag tag-ok' : 'tag'}>{statusOf(i)}</em>}
                 </button>
@@ -110,19 +130,24 @@ export default function Ideas() {
             );
           })}
         </ul>
+        </section>
+        ))
       )}
-      {adding && <Sheet title="Add an idea" onClose={() => setAdding(false)}><IdeaForm onDone={() => setAdding(false)} /></Sheet>}
+      {adding && <Sheet title={show === 'stays' ? 'Add a place to stay' : 'Add an idea'} onClose={() => setAdding(false)}><IdeaForm stay={show === 'stays'} onDone={() => setAdding(false)} /></Sheet>}
     </>
   );
 }
 
-export function IdeaForm({ idea: now, date, onDone }: { idea?: Idea; date?: string; onDone: () => void }) {
+export function IdeaForm({ idea: now, date, stay, onDone }: { idea?: Idea; date?: string; stay?: boolean; onDone: () => void }) {
   // As it was when the form opened, whatever friends do to it meanwhile.
   const [idea] = useState(now);
   const formId = useFormId(idea?.id);
   const { trip, me, put, setToast } = useTrip();
   const [title, setTitle] = useState(idea?.title ?? '');
   const [book, setBook] = useState(!!idea?.needsBooking);
+  const [kind, setKind] = useState<Category>(idea?.category ?? (stay ? 'stay' : 'food'));
+  const bed = kind === 'stay';
+  const areas = byArea(trip.idea).map((g) => g.area).filter(Boolean);
   /** `src` shows it. The ones off this device are sent when the idea is. */
   const [pictures, setPictures] = useState<{ src: string; blob?: Blob }[]>([]);
   const [shrinking, setShrinking] = useState(false);
@@ -140,14 +165,21 @@ export function IdeaForm({ idea: now, date, onDone }: { idea?: Idea; date?: stri
   return (
     <SaveForm
       onSave={async (f) => {
-        const v = read(f, ['title', 'category', 'area', 'link', 'notes', 'cost', 'slot', 'bookBy']);
+        // Only the fields on show are read, so switching kind clears the others.
+        const v = read(f, ['title', 'category', 'area', 'link', 'notes', 'cost', 'slot', 'bookBy', 'from', 'to', 'yen', 'sleeps']);
+        if (v.from && v.to && v.to <= v.from) {
+          setToast({ bad: true, text: 'Checkout has to be after check-in.' });
+          return false;
+        }
         const closed = new FormData(f).getAll('closed').map(Number);
         const change = {
           ...v,
           cost: v.cost ? Number(v.cost) : null,
+          yen: v.yen ? Number(v.yen) : null,
+          sleeps: v.sleeps ? Number(v.sleeps) : null,
           closed: closed.length ? closed : null,
-          needsBooking: book || null,
-          bookBy: book ? v.bookBy : null,
+          needsBooking: (book && !bed) || null,
+          bookBy: book && !bed ? v.bookBy : null,
           ...(date ? { date } : {}),
         } as Change<'idea'>;
         const id = formId(v.title);
@@ -164,13 +196,14 @@ export function IdeaForm({ idea: now, date, onDone }: { idea?: Idea; date?: stri
         }
         if (!(await put('idea', id, changed(idea, change)))) return false;
         for (const src of addresses) void put('photo', photoId(id, src), { idea: id, src });
-        // Suggesting something counts as being keen on it.
-        if (!idea && v.category !== 'event') void put('vote', `${id}.${me}`, { idea: id, person: me!, value: 'want' });
+        // Suggesting something counts as being keen on it. A place to stay can be
+        // for the others, so there it's only if you're sharing.
+        if (!idea && v.category !== 'event' && (!bed || trip.person.find((p) => p.id === me)?.sharing)) void put('vote', `${id}.${me}`, { idea: id, person: me!, value: 'want' });
         onDone();
         return true;
       }}
     >
-      <Field label="What is it?">
+      <Field label={bed ? 'What is it called?' : 'What is it?'}>
         <input name="title" required maxLength={120} value={title} onChange={(e) => setTitle(e.target.value)} autoFocus={!idea} />
       </Field>
       {twin && <p className="warn">Already on the list: {twin.title}</p>}
@@ -187,14 +220,29 @@ export function IdeaForm({ idea: now, date, onDone }: { idea?: Idea; date?: stri
       )}
       <div className="row">
         <Field label="Kind">
-          <select name="category" defaultValue={idea?.category ?? 'food'}>
-            {CATEGORIES.map((c) => <option key={c.key} value={c.key}>{c.glyph} {c.label}</option>)}
+          <select name="category" value={kind} onChange={(e) => setKind(e.target.value as Category)}>
+            {CATEGORIES.filter((c) => c.key !== 'stay' || !(date || idea?.date)).map((c) => <option key={c.key} value={c.key}>{c.glyph} {c.label}</option>)}
           </select>
         </Field>
-        <Field label="Area"><input name="area" maxLength={80} placeholder="Shinjuku" defaultValue={idea?.area} /></Field>
+        <Field label="Area"><input name="area" maxLength={80} placeholder="Shinjuku" defaultValue={idea?.area} list="areas" /></Field>
+        {/* Picking the same words keeps places near each other together. */}
+        <datalist id="areas">{areas.map((a) => <option key={a} value={a} />)}</datalist>
       </div>
+      {bed && (
+        <>
+          <div className="row">
+            <Field label="Check in"><input type="date" name="from" min="2027-01-01" max="2027-12-31" defaultValue={idea?.from} /></Field>
+            <Field label="Check out"><input type="date" name="to" min="2027-01-01" max="2027-12-31" defaultValue={idea?.to} /></Field>
+          </div>
+          <div className="row">
+            <Field label="Total, all nights (¥)"><input type="number" name="yen" inputMode="numeric" min={1} max={10_000_000} step={1} defaultValue={idea?.yen} /></Field>
+            <Field label="Sleeps"><input type="number" name="sleeps" inputMode="numeric" min={1} max={30} step={1} defaultValue={idea?.sleeps} /></Field>
+          </div>
+        </>
+      )}
       <Field label="Link"><input name="link" type="url" placeholder="https://" defaultValue={idea?.link} /></Field>
       <Field label="Why, or anything to know"><textarea name="notes" rows={3} maxLength={1000} defaultValue={idea?.notes} /></Field>
+      {!bed && (<>
       <div className="row">
         <Field label="Best time">
           <select name="slot" defaultValue={idea?.slot ?? ''}>
@@ -219,13 +267,14 @@ export function IdeaForm({ idea: now, date, onDone }: { idea?: Idea; date?: stri
       </fieldset>
       <label className="tickbox"><input type="checkbox" checked={book} onChange={(e) => setBook(e.target.checked)} /> Needs booking ahead</label>
       {book && <Field label="Book by" hint="It turns up under “Waiting on you” a week before."><input type="date" name="bookBy" defaultValue={idea?.bookBy} /></Field>}
-      <button className="btn btn-go" disabled={shrinking}>{shrinking ? 'Getting pictures ready…' : idea ? 'Save changes' : date ? `Add to ${long(date)}` : 'Add idea'}</button>
+      </>)}
+      <button className="btn btn-go" disabled={shrinking}>{shrinking ? 'Getting pictures ready…' : idea ? 'Save changes' : date ? `Add to ${long(date)}` : bed ? 'Add place' : 'Add idea'}</button>
     </SaveForm>
   );
 }
 
 export function IdeaSheet({ id, onClose }: { id: string; onClose: () => void }) {
-  const { trip, me, today, put, del, setToast } = useTrip();
+  const { trip, me, today, put, del, setToast, openIdea } = useTrip();
   const { name } = usePeople();
   const names = useNames();
   const [editing, setEditing] = useState(false);
@@ -233,6 +282,8 @@ export function IdeaSheet({ id, onClose }: { id: string; onClose: () => void }) 
   const idea = trip.idea.find((i) => i.id === id);
   if (!idea) return <Sheet title="Gone" onClose={onClose}><p>Someone deleted this. You can bring it back from Info → Deleted.</p></Sheet>;
 
+  const bed = idea.category === 'stay';
+  const near = nearby(trip, idea);
   const v = votesFor(trip, id);
   const who = going(trip, idea);
   const comments = trip.comment.filter((c) => c.idea === id);
@@ -279,10 +330,11 @@ export function IdeaSheet({ id, onClose }: { id: string; onClose: () => void }) 
           {idea.date && <p className="sheet-when">{whenOf(idea)}{statusOf(idea) && <em className={idea.bookedBy ? 'tag tag-ok' : 'tag'}>{statusOf(idea)}</em>}</p>}
           {idea.date && trouble(idea.date)}
           <p className="facts">{[cat(idea.category).label, facts(idea, !!idea.date)].filter(Boolean).join(' · ')}</p>
+          {bed && <p className="fit"><Fit idea={idea} /></p>}
           {idea.notes && <p className="notes"><Linked text={idea.notes} /></p>}
           <p className="links">
-            <a href={mapsUrl(idea)} target="_blank" rel="noopener noreferrer">Find on Google Maps</a>
-            {idea.link && <a href={idea.link} target="_blank" rel="noopener noreferrer">Website</a>}
+            {!bed && <a href={mapsUrl(idea)} target="_blank" rel="noopener noreferrer">Find on Google Maps</a>}
+            {idea.link && <a href={idea.link} target="_blank" rel="noopener noreferrer">{bed ? 'See the listing' : 'Website'}</a>}
             <button type="button" className="linkish" onClick={share}>Share</button>
           </p>
 
@@ -310,6 +362,16 @@ export function IdeaSheet({ id, onClose }: { id: string; onClose: () => void }) 
             </section>
           )}
 
+          {near.length > 0 && (
+            <section>
+              <h3>Also in {idea.area!.split(',')[0].trim()}</h3>
+              <ul className="fits">
+                {near.map((o) => <li key={o.id}><button type="button" onClick={() => openIdea(o.id)}><b>{o.title}</b><Badges ids={votesFor(trip, o.id).want} /><small>{whenOf(o) || 'No day yet'}</small></button></li>)}
+              </ul>
+            </section>
+          )}
+
+          {bed ? <BookStay key={`${idea.from}${idea.to}${v.want.join()}`} idea={idea} /> : (<>
           <section>
             <h3>{idea.date ? 'On the calendar' : 'Pick a day'}</h3>
             {days.length > 0 && (
@@ -375,6 +437,7 @@ export function IdeaSheet({ id, onClose }: { id: string; onClose: () => void }) 
               </form>
             )}
           </section>
+          </>)}
 
           <section>
             <h3>Comments</h3>

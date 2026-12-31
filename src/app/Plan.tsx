@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ALMANAC, EVENT, long, short, WD, weekday } from '../lib/dates.ts';
 import { SLOTS } from '../lib/schema.ts';
-import { calendarDays, dayTrouble, going, isOn, presence, score, slotOf, sortTime, votesFor, whoIsIn } from '../lib/trip.ts';
+import { calendarDays, dayTrouble, going, isOn, nearby, presence, score, slotOf, sortTime, votesFor, whoIsIn } from '../lib/trip.ts';
 import { IdeaForm, statusOf } from './Ideas.tsx';
 import { Badges, Sheet, usePeople, useTrip } from './ui.tsx';
 
@@ -66,13 +66,13 @@ function AddToDay({ date, onClose }: { date: string; onClose: () => void }) {
   const { trip, put } = useTrip();
   const [fresh, setFresh] = useState(false);
   const open = trip.idea
-    .filter((i) => !i.date)
+    .filter((i) => !i.date && i.category !== 'stay')
     .map((i) => {
       const v = votesFor(trip, i.id);
       const here = v.want.filter((p) => presence(trip, p, date) === 'in');
-      return { i, here, away: v.want.filter((p) => presence(trip, p, date) === 'out'), shut: !!i.closed?.includes(weekday(date)) };
+      return { i, near: nearby(trip, i).filter((o) => isOn(o, date)).map((o) => o.title), here, away: v.want.filter((p) => presence(trip, p, date) === 'out'), shut: !!i.closed?.includes(weekday(date)) };
     })
-    .sort((a, b) => Number(a.shut) - Number(b.shut) || b.here.length - a.here.length || score(trip, b.i.id) - score(trip, a.i.id));
+    .sort((a, b) => Number(a.shut) - Number(b.shut) || b.here.length - a.here.length || b.near.length - a.near.length || score(trip, b.i.id) - score(trip, a.i.id));
   return (
     <Sheet title={`Add to ${long(date)}`} onClose={onClose}>
       {fresh || open.length === 0 ? (
@@ -80,12 +80,12 @@ function AddToDay({ date, onClose }: { date: string; onClose: () => void }) {
       ) : (
         <>
           <ul className="fits">
-            {open.map(({ i, here, away, shut }) => (
+            {open.map(({ i, near, here, away, shut }) => (
               <li key={i.id}>
                 <button type="button" disabled={shut} onClick={() => { void put('idea', i.id, { date }); onClose(); }}>
                   <b>{i.title}</b>
                   <Badges ids={here} />
-                  <small>{shut ? `Shut on ${WD[weekday(date)]}` : here.length ? `${here.length} keen and in town${away.length ? `, ${away.length} away` : ''}` : 'No one keen is in town yet'}</small>
+                  <small>{shut ? `Shut on ${WD[weekday(date)]}` : here.length ? `${here.length} keen and in town${away.length ? `, ${away.length} away` : ''}` : 'No one keen is in town yet'}{!shut && near.length > 0 && `. Near ${near.join(' and ')}`}</small>
                 </button>
               </li>
             ))}

@@ -66,16 +66,18 @@ use the id in the message.
 
 Dates are YYYY-MM-DD and times are 24-hour HH:MM, both in Japan. ? means optional.
 
-person   name, line (colour, 0-8; pick one nobody has), needs? (allergies, diet)
+person   name, line (colour, 0-8; pick one nobody has), needs? (allergies, diet),
+         sharing? (true: has nowhere yet and wants to share an Airbnb with the
+         others; false: sorted. Ask, don't guess)
 days     id = the person's id. days: {"2027-03-01":"in", ...}, each in, maybe or
          out. Merged day by day; null forgets a day. Once somebody has any day
          in or maybe, days they don't mention count as away.
 travel   person, direction (arrive or leave), date, time?, text (e.g. "Flight 7
          to Haneda")
-stay     Airbnbs and hotels. name, area? (or address), from (check-in day), to
+stay     Airbnbs and hotels that are booked. name, area? (or address), from (check-in day), to
          (check-out day), people? [person ids; nobody named = everyone], link?, notes? (check-in time)
 idea     Restaurants, sights, day trips, anything to do. title, category (food,
-         drinks, coffee, sight, activity, daytrip, shop or event), area?, link?,
+         drinks, coffee, sight, activity, daytrip, shop, event or stay), area?, link?,
          notes?, cost? (1 cheap to 4 splurge), slot? (morning, afternoon, evening
          or late), closed? [weekdays it's shut, 0 = Sunday], needsBooking?,
          bookBy? (deadline).
@@ -84,6 +86,12 @@ idea     Restaurants, sights, day trips, anything to do. title, category (food,
          that's true. bookingNote?. If you move a booked idea, set bookedBy and
          bookingNote to null unless the booking moved too, and tell whoever made
          it.
+         Ideas are grouped by area, so use the short name others used: "Ginza".
+         category "stay" is an Airbnb or hotel the group might book together. It
+         never has a date. Instead: from? (check-in), to? (check-out), yen? (the
+         total for the whole place and all nights), sleeps?. People with sharing
+         true vote on it. Once somebody has really booked it, save a `stay` with
+         the SAME id as the idea, naming the people staying.
 vote     id = <idea id>.<person id>. idea, person, value (want, maybe or pass)
 rsvp     Only for ideas with a date, and only if the vote isn't enough: somebody
          who voted "want" and is in town already counts as going.

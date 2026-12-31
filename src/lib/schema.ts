@@ -39,6 +39,7 @@ export const CATEGORIES = [
   { key: 'activity', label: 'Things to do', glyph: '🎟️' },
   { key: 'daytrip', label: 'Day trips', glyph: '🚄' },
   { key: 'shop', label: 'Shops', glyph: '🛍️' },
+  { key: 'stay', label: 'Places to stay', glyph: '🏠' },
   { key: 'event', label: 'IslandDAO & events', glyph: '🏝️' },
 ] as const;
 export type Category = (typeof CATEGORIES)[number]['key'];
@@ -60,6 +61,8 @@ const person = z.object({
   line: z.number().int().min(0).max(8),
   /** Allergies, diet, anything the group should know before booking. */
   needs: text(300).optional(),
+  /** Wants to share an Airbnb with whoever else does. false = sorted already. */
+  sharing: z.boolean().optional(),
 });
 
 /** id = person id. One entry per day they've answered for. */
@@ -115,8 +118,22 @@ const idea = z
   /** Who booked it. Set = it's a real reservation. */
   bookedBy: id.optional(),
   bookingNote: text(300).optional(),
+  /**
+   * Only for `stay`, somewhere we might book: check-in, checkout, what the
+   * whole place costs for all of it, and how many it sleeps. Booking it makes
+   * a `stay` item with the same id, which is what beds are counted from.
+   */
+  from: date.optional(),
+  to: date.optional(),
+  yen: z.number().int().min(1).max(10_000_000).optional(),
+  sleeps: z.number().int().min(1).max(30).optional(),
 })
-  .refine((i) => !i.until || (!!i.date && i.until >= i.date), { message: 'must be on or after the start date', path: ['until'] });
+  .superRefine((i, ctx) => {
+    const no = (field: string, message: string) => ctx.addIssue({ code: 'custom', message, path: [field] });
+    if (i.until && !(i.date && i.until >= i.date)) no('until', 'must be on or after the start date');
+    if (i.from && i.to && i.to <= i.from) no('to', 'checkout must be after check-in');
+    if (i.category === 'stay' && i.date) no('date', "a place to stay has from and to, not a day on the calendar");
+  });
 
 /** id = `<idea>.<person>` */
 const vote = z.object({ idea: id, person: id, value: z.enum(['want', 'maybe', 'pass']) });

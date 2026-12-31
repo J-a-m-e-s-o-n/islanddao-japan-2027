@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { long, range, runs, todayInJapan } from '../src/lib/dates.ts';
 import { toIcs } from '../src/lib/ics.ts';
 import type { Item } from '../src/lib/schema.ts';
-import { balances, bedlessNights, bestDays, catchUp, dayTrouble, dayWarnings, matches, missingTravel, calendarDays, everyoneDays, doubleBooked, going, move, nudges, recent, settlements, slotOf, todoState, toTrip, toVote, votesFor, mergeDays, setSpan } from '../src/lib/trip.ts';
+import { balances, bedlessNights, bestDays, byArea, catchUp, nearby, sharers, stayFit, dayTrouble, dayWarnings, matches, missingTravel, calendarDays, everyoneDays, doubleBooked, going, move, nudges, recent, settlements, slotOf, todoState, toTrip, toVote, votesFor, mergeDays, setSpan } from '../src/lib/trip.ts';
 
 let t = 0;
 const item = (kind: string, id: string, d: object = {}): Item =>
@@ -159,6 +159,41 @@ describe('to-dos and nudges', () => {
     assert.equal(runs(bedlessNights(toTrip(base), 'b', '2027-03-11')), '11 Mar');
     const bed = nudges(toTrip(base), 'b', '2027-02-01').find((n) => n.key === 'bed')!;
     assert.deepEqual([bed.text, bed.urgent], ['Nowhere to stay for 7 nights: 5–11 Mar', false]);
+  });
+  it('asks only people who want to share about places to stay', () => {
+    const who = (id: string, sharing?: boolean) => ({ ...people.find((p) => p.id === id)!, sharing }) as Item;
+    const flat = item('idea', 'flat', { title: 'Flat', category: 'stay', from: '2027-03-05', to: '2027-03-10', yen: 100_000, sleeps: 1 }) as Item<'idea'>;
+    const vote = (p: string) => item('vote', `flat.${p}`, { idea: 'flat', person: p, value: 'want' });
+    const mix = [...base.filter((i) => i.kind === 'days'), who('a', true), who('b', true), who('c', false), flat];
+    const trip = toTrip(mix);
+    const asked = (t: typeof trip) => ['a', 'b', 'c'].filter((p) => toVote(t, p, '2027-02-01').length);
+    assert.deepEqual(asked(trip), ['a', 'b']);
+    assert.deepEqual(votesFor(trip, 'flat').waiting, ['a', 'b']);
+    assert.deepEqual(asked(toTrip([...base, flat])), []);
+    assert.equal(runs(sharers(trip).find((p) => p.id === 'b')!.nights), '5–11 Mar');
+    // Someone who is sorted isn't chased about a bed, and their old vote doesn't count.
+    assert.ok(!nudges(trip, 'c', '2027-02-01').some((n) => n.key === 'bed'));
+    const voted = toTrip([...mix, vote('a'), vote('b'), vote('c')]);
+    assert.deepEqual(votesFor(voted, 'flat').want, ['a', 'b']);
+    assert.deepEqual(matches(voted, 'a'), []);
+    assert.deepEqual(bestDays(voted, flat, '2027-02-01'), []);
+    const fit = stayFit(voted, flat);
+    assert.deepEqual([fit.nights, fit.each, fit.split, fit.full], [5, 20_000, 1, true]);
+    assert.deepEqual(fit.short.map((p) => `${p.id} ${runs(p.nights)}`), ['a 1–4 Mar, 10–18 Mar', 'b 10–11 Mar']);
+    // One early vote is priced for everybody sharing who hasn't passed.
+    const early = stayFit(toTrip([...mix, vote('a')]), { ...flat, sleeps: 4 });
+    assert.deepEqual([early.split, early.each], [2, 10_000]);
+    // Booked, it stops being a question.
+    const booked = toTrip([...mix, item('stay', 'flat', { name: 'Flat', from: '2027-03-05', to: '2027-03-10', people: ['a'] })]);
+    assert.deepEqual(asked(booked), []);
+    assert.deepEqual(stayFit(trip, { ...flat, from: undefined, yen: undefined }), { nights: 0, each: 0, split: 1, full: false, short: [] });
+  });
+  it('groups ideas by area however it was typed', () => {
+    const idea = (id: string, area?: string, d: object = {}) => item('idea', id, { title: id, category: 'food', area, ...d }) as Item<'idea'>;
+    const all = [idea('none'), idea('g1', 'ginza'), idea('s', 'Shibuya'), idea('g2', ' ginza, Chuo'), idea('bed', 'Ginza', { category: 'stay' })];
+    assert.deepEqual(byArea(all.slice(0, 4)).map((g) => [g.area, g.ideas.map((i) => i.id)]), [['Ginza', ['g1', 'g2']], ['Shibuya', ['s']], ['', ['none']]]);
+    assert.deepEqual(nearby(toTrip(all), all[1]).map((i) => i.id), ['g2']);
+    assert.deepEqual(nearby(toTrip(all), all[0]), []);
   });
   it('asks for travel until both ways are in, or it has happened', () => {
     const go = (direction: string) => item('travel', direction, { person: 'b', direction, date: '2027-03-05', text: 'Flight' });

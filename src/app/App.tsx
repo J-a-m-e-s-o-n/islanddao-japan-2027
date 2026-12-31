@@ -22,11 +22,11 @@ const VIEWS: { key: View; label: string; page: () => React.ReactNode }[] = [
 ];
 /**
  * #ideas, or #ideas/some-id with an idea open, so both can be linked to.
- * #vote is Ideas showing only what you haven't voted on.
+ * #vote is Ideas showing only what you haven't voted on, #stays the places to stay.
  */
 const parse = (): { view: View; idea: string | null } => {
   const [v, idea] = location.hash.slice(1).split('/');
-  if (v === 'vote') return { view: 'ideas', idea: null };
+  if (v === 'vote' || v === 'stays') return { view: 'ideas', idea: null };
   return { view: VIEWS.find((x) => x.key === v)?.key ?? 'home', idea: idea || null };
 };
 

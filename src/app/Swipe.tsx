@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Item } from '../lib/schema.ts';
 import { matches, photosOf, votesFor } from '../lib/trip.ts';
-import { cat, statusOf, whenOf } from './Ideas.tsx';
+import { cat, facts, statusOf, whenOf } from './Ideas.tsx';
 import { Photo } from './Photos.tsx';
 import { Badges, useNames, usePeople, useTrip } from './ui.tsx';
 
@@ -134,7 +134,7 @@ export function Deck({ list, more }: { list: Idea[]; more: number }) {
         {match && (
           <p className="match">
             <b>It's a match!</b> <span>{names([me!, ...others]).replace(/^y/, 'Y')} want {lastIdea.title}.</span>
-            {!lastIdea.date && <button type="button" className="linkish" onClick={() => openIdea(lastIdea.id)}>Pick a day</button>}
+            {!lastIdea.date && <button type="button" className="linkish" onClick={() => openIdea(lastIdea.id)}>{lastIdea.category === 'stay' ? 'See the place' : 'Pick a day'}</button>}
           </p>
         )}
         {/* What sighted people get from watching the cards. */}
@@ -270,7 +270,7 @@ function Face({ idea, shots, shot, onBad }: Shots & { idea: Idea; shot: number }
       {/* Enough to decide on. The rest waits in the details, so the picture shows. */}
       <div className="card-over">
         <h2>{idea.title}</h2>
-        <p className="card-facts">{[whenOf(idea), idea.area ?? cat(idea.category).label, idea.cost && '¥'.repeat(idea.cost), statusOf(idea)].filter(Boolean).join(' · ')}</p>
+        <p className="card-facts">{idea.category === 'stay' ? facts(idea) || cat(idea.category).label : [whenOf(idea), idea.area ?? cat(idea.category).label, idea.cost && '¥'.repeat(idea.cost), statusOf(idea)].filter(Boolean).join(' · ')}</p>
         {idea.notes && <p className="card-notes">{idea.notes}</p>}
         {talk && !shots.length && <p className="card-notes"><b>{name(talk.person)}:</b> {talk.text}</p>}
       </div>
