@@ -310,7 +310,7 @@ export function IdeaSheet({ id, onClose }: { id: string; onClose: () => void }) 
             {needs.length > 0 && <p className="needs">{needs.map((p) => <span key={p.id}><b>{p.name}:</b> {p.needs}</span>)}</p>}
             {!idea.bookedBy && (
               <p>
-                {idea.booker ? `${idea.booker === me ? 'You said you' : `${name(idea.booker)} said they`}'ll book this.` : 'Nobody has said they will book this.'}{' '}
+                {idea.booker ? `${idea.booker === me ? 'You said you' : `${name(idea.booker)} said they`}'ll book this.` : idea.needsBooking || idea.bookBy ? 'Needs booking, and nobody has said they will do it.' : 'Not marked as needing a booking.'}{' '}
                 {idea.booker === me
                   ? <button type="button" className="linkish" onClick={() => put('idea', id, { booker: null })}>I can't after all</button>
                   : <button type="button" className="linkish" onClick={() => put('idea', id, { booker: me!, needsBooking: true })}>I'll book it</button>}
