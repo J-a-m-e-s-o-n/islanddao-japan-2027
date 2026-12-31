@@ -5,7 +5,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { bestDays, everyoneDays, going, move, nudges, settlements, setSpan, todoState, toTrip, votesFor } from '../src/lib/trip.ts';
+import { bestDays, bookingOf, everyoneDays, going, move, nudges, settlements, setSpan, sharers, stayFit, todoState, toTrip, votesFor } from '../src/lib/trip.ts';
 import { long, range, runs, todayInJapan } from '../src/lib/dates.ts';
 import { KINDS, SCHEMAS, SLOTS, CATEGORIES } from '../src/lib/schema.ts';
 
@@ -24,6 +24,9 @@ Change (as the person whose key is in TRIP_KEY)
   days <from> <to> maybe|out        Just those days. For a gap: set the stay, then "out"
   idea "<title>" [field=value ...]  e.g. idea "Ramen place" category=food area=Shinjuku
   vote <idea> <want|maybe|pass>
+  sharing <yes|no>                  Want to share an Airbnb with the others, or sorted already
+  idea "<name>" category=stay from=2027-03-06 to=2027-03-12 yen=180000 sleeps=4 link=…
+                                    Suggest a place to stay; yen is the total
   plan <idea> <date> [HH:MM]        Put an idea on the calendar, or move it
   book <idea> [me|done] ["details"]  Say you'll book it, or that it's booked
   unplan <idea>
@@ -116,8 +119,8 @@ const flag = (k, v) => {
   return fail(`${k} should be yes or no, not "${v}".`);
 };
 const LISTS = { closed: (v) => number('closed', v), split: String, people: String };
-const NUMBERS = ['yen', 'cost', 'line'];
-const FLAGS = ['needsBooking', 'settle'];
+const NUMBERS = ['yen', 'cost', 'line', 'sleeps'];
+const FLAGS = ['needsBooking', 'settle', 'sharing'];
 function fields(kind, pairs) {
   const out = {};
   for (const p of pairs) {
@@ -154,7 +157,13 @@ const put = async (kind, id, data, said) => {
   for (const w of warnings) console.log(`! ${w}`);
 };
 
+const stayLine = (i) => {
+  const v = votesFor(trip, i.id);
+  const f = stayFit(trip, i);
+  return `${i.title}  [${i.id}]\n    ${[i.area, i.from && i.to && `${long(i.from)} to ${long(i.to)}`, i.yen && `¥${i.yen} in all`, f.each && `¥${f.each} each a night for ${f.split}`, i.sleeps && `sleeps ${i.sleeps}`, bookingOf(trip, i.id) && 'booked', i.link].filter(Boolean).join(' · ')}\n    keen: ${names(v.want)} · maybe: ${names(v.maybe)} · pass: ${names(v.pass)} · not voted: ${names(v.waiting)}${f.full ? `\n    ! more people are keen than it sleeps` : ''}${f.short.map((p) => `\n    ! ${nameOf(p.id)} would still need ${runs(p.nights)}`).join('')}`;
+};
 const ideaLine = (i) => {
+  if (i.category === 'stay') return stayLine(i);
   const v = votesFor(trip, i.id);
   return `${i.title}  [${i.id}]\n    ${[i.category, i.area, i.date && `${long(i.date)} ${i.time ?? ''}`.trim(), i.bookedBy ? 'booked' : i.needsBooking && (i.booker ? `${nameOf(i.booker)} is booking it` : 'NEEDS BOOKING')].filter(Boolean).join(' · ')}\n    keen: ${names(v.want)} · maybe: ${names(v.maybe)} · pass: ${names(v.pass)} · not voted: ${names(v.waiting)}`;
 };
@@ -176,7 +185,12 @@ switch (cmd) {
       console.log(`  ${long(i.date)} ${i.time ?? ''} ${i.title}${i.bookedBy ? ' (booked)' : i.needsBooking ? ' (NEEDS BOOKING)' : ''} · going: ${names(going(trip, i).going)}${going(trip, i).unsure.length ? ` · not sure: ${names(going(trip, i).unsure)}` : ''}  [${i.id}]`);
     }
     console.log('\nIDEAS WITHOUT A DAY');
-    for (const i of trip.idea.filter((x) => !x.date)) console.log(`  ${ideaLine(i).replace(/\n/g, '\n  ')}`);
+    for (const i of trip.idea.filter((x) => !x.date && x.category !== 'stay')) console.log(`  ${ideaLine(i).replace(/\n/g, '\n  ')}`);
+    console.log('\nPLACES TO STAY, TO CHOOSE FROM');
+    for (const p of sharers(trip, today)) console.log(`  ${nameOf(p.id)} wants to share${p.nights.length ? `, needs ${runs(p.nights)}` : ''}`);
+    const said = (v) => names(trip.person.filter((p) => p.sharing === v).map((p) => p.id));
+    console.log(`  sorted already: ${said(false)} · haven't said: ${said(undefined)}`);
+    for (const i of trip.idea.filter((x) => x.category === 'stay')) console.log(`  ${stayLine(i).replace(/\n/g, '\n  ')}`);
     console.log('\nTO-DO');
     for (const t of trip.todo) {
       const s = todoState(trip, t);
@@ -224,13 +238,19 @@ switch (cmd) {
     if (!data.category) fail(`Add category=… One of: ${CATEGORIES.map((c) => c.key).join(' ')}`);
     const id = newId(title);
     await put('idea', id, data, `Added ${title} [${id}]`);
-    if (data.category !== 'event') await put('vote', `${id}.${p.id}`, { idea: id, person: p.id, value: 'want' }, `${p.name} is keen on it`);
+    if (data.category !== 'event' && (data.category !== 'stay' || p.sharing)) await put('vote', `${id}.${p.id}`, { idea: id, person: p.id, value: 'want' }, `${p.name} is keen on it`);
     break;
   }
   case 'vote': {
     const p = needMe();
     const i = find('idea', args[0]);
     await put('vote', `${i.id}.${p.id}`, { idea: i.id, person: p.id, value: args[1] }, `${p.name} voted ${args[1]} on ${i.title}`);
+    break;
+  }
+  case 'sharing': {
+    const p = needMe();
+    const yes = flag('sharing', args[0] ?? '');
+    await put('person', p.id, { sharing: yes }, yes ? `${p.name} wants to share a place` : `${p.name} has somewhere to stay already`);
     break;
   }
   case 'plan': {
@@ -251,6 +271,13 @@ switch (cmd) {
   case 'book': {
     const p = needMe();
     const i = find('idea', args[0]);
+    if (i.category === 'stay' && args[1] === 'done') {
+      const people = votesFor(trip, i.id).want;
+      if (!i.from || !i.to) fail(`Set the dates first: set idea ${i.id} from=2027-03-06 to=2027-03-12`);
+      if (!people.length) fail('Nobody is down as keen on it. Vote first, so it knows who is staying there.');
+      await put('stay', i.id, { name: i.title, from: i.from, to: i.to, people, ...(i.area ? { area: i.area } : {}), ...(i.link ? { link: i.link } : {}) }, `${i.title} is booked for ${names(people)}. Someone missing? set stay ${i.id} people=a,b`);
+      break;
+    }
     if ((args[1] ?? 'me') === 'me') await put('idea', i.id, { booker: p.id, needsBooking: true }, `${p.name} will book ${i.title}`);
     else if (args[1] === 'done') await put('idea', i.id, { bookedBy: p.id, bookingNote: args[2] ?? null }, `${i.title} is booked`);
     else fail('Use: book <idea> me, or book <idea> done "Table for 4"');

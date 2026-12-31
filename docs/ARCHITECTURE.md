@@ -56,6 +56,9 @@ in production, and a JSON file in `.data/` for `pnpm dev`.
   hide in them, like the location. They're kept as base64 in their own hash so reading the trip
   stays quick. A `photo` item says which idea one belongs to. Erasing the idea
   erases them.
+- **Places to stay** are ideas with the category `stay`, so they get votes, comments
+  and pictures like any other. Booking one saves a `stay` with the same id. Only
+  `stay` items count as a bed for the night.
 
 ## Access
 

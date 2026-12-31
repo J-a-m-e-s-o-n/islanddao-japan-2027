@@ -8,6 +8,7 @@ import Ideas, { IdeaSheet } from './Ideas.tsx';
 import Info, { PersonFields } from './Info.tsx';
 import Money from './Money.tsx';
 import Plan from './Plan.tsx';
+import Stays from './Stays.tsx';
 import Todos from './Todos.tsx';
 import { Field, Message, SaveForm, TripContext, useTrip, type View } from './ui.tsx';
 
@@ -15,6 +16,7 @@ const VIEWS: { key: View; label: string; page: () => React.ReactNode }[] = [
   { key: 'home', label: 'Home', page: Home },
   { key: 'days', label: 'Days', page: Days },
   { key: 'ideas', label: 'Ideas', page: Ideas },
+  { key: 'stays', label: 'Stays', page: Stays },
   { key: 'plan', label: 'Plan', page: Plan },
   { key: 'todos', label: 'To-do', page: Todos },
   { key: 'money', label: 'Money', page: Money },

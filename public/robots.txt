@@ -4,5 +4,14 @@ User-agent: ChatGPT-User
 User-agent: Perplexity-User
 Allow: /
 
+# Chat apps drawing a link preview. The page holds nothing from the trip.
+User-agent: Twitterbot
+User-agent: facebookexternalhit
+User-agent: WhatsApp
+User-agent: TelegramBot
+User-agent: Slackbot-LinkExpanding
+User-agent: Discordbot
+Allow: /
+
 User-agent: *
 Disallow: /

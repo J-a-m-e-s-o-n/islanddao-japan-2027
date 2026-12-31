@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { LINES } from '../lib/schema.ts';
 import { newId, type TripData } from './client.ts';
 
-export type View = 'home' | 'days' | 'ideas' | 'plan' | 'todos' | 'money' | 'info';
+export type View = 'home' | 'days' | 'ideas' | 'stays' | 'plan' | 'todos' | 'money' | 'info';
 
 interface Ctx extends TripData {
   today: string;
@@ -126,6 +126,7 @@ export function useFormId(existing?: string) {
  * actually worked. `onSave` returns whether it did.
  */
 export function SaveForm({ onSave, className = 'form', children }: { onSave: (form: HTMLFormElement) => Promise<boolean>; className?: string; children: ReactNode }) {
+  const { setToast } = useTrip();
   const [busy, setBusy] = useState(false);
   return (
     <form
@@ -135,6 +136,8 @@ export function SaveForm({ onSave, className = 'form', children }: { onSave: (fo
         e.preventDefault();
         if (busy) return;
         setBusy(true);
+        // What was wrong last time may be fixed now.
+        setToast(null);
         const ok = await onSave(e.currentTarget);
         // On success the sheet has usually gone, and this with it.
         if (!ok) setBusy(false);

@@ -1,5 +1,5 @@
 /** Everything worked out FROM the stored items. Pure, so it can be tested. */
-import { EVENT, addDays, long, range, runs, short, weekday } from './dates.ts';
+import { EVENT, addDays, daysBetween, long, range, runs, short, weekday } from './dates.ts';
 import type { Item, Kind, Slot } from './schema.ts';
 import { PAIRED, SLOTS } from './schema.ts';
 
@@ -86,7 +86,9 @@ export const everyoneDays = (trip: Trip): string[] =>
 // --- Ideas -------------------------------------------------------------------
 
 export const votesFor = (trip: Trip, idea: string) => {
-  const live = new Set(trip.person.map((p) => p.id));
+  // Where the others sleep isn't up to someone who has their own place.
+  const bed = trip.idea.find((i) => i.id === idea)?.category === 'stay';
+  const live = new Set(trip.person.filter((p) => !bed || p.sharing !== false).map((p) => p.id));
   const votes = trip.vote.filter((v) => v.idea === idea && live.has(v.person));
   const by = (value: string) => votes.filter((v) => v.value === value).map((v) => v.person);
   const voted = new Set(votes.map((v) => v.person));
@@ -94,7 +96,7 @@ export const votesFor = (trip: Trip, idea: string) => {
     want: by('want'),
     maybe: by('maybe'),
     pass: by('pass'),
-    waiting: trip.person.filter((p) => !voted.has(p.id)).map((p) => p.id),
+    waiting: trip.person.filter((p) => !voted.has(p.id) && (!bed || p.sharing)).map((p) => p.id),
   };
 };
 
@@ -207,6 +209,7 @@ function presentFor(trip: Trip, person: string, day: string, slot?: Slot): Prese
  * it plans for everybody.
  */
 export function bestDays(trip: Trip, idea: Item<'idea'>, today: string, limit = 4): DayFit[] {
+  if (idea.category === 'stay') return [];
   const v = votesFor(trip, idea.id);
   const keen = v.want.length + v.maybe.length > 0
     ? [...v.want, ...v.maybe]
@@ -280,6 +283,35 @@ export function bedlessNights(trip: Trip, person: string, from = ''): string[] {
   );
 }
 
+/** The booking made from a suggested place, if there is one. */
+export const bookingOf = (trip: Trip, idea: string): Item<'stay'> | undefined => trip.stay.find((s) => s.id === idea);
+
+/** Everyone who wants to share a place, with the nights they still need. */
+export const sharers = (trip: Trip, from = ''): { id: string; nights: string[] }[] =>
+  trip.person.filter((p) => p.sharing).map((p) => ({ id: p.id, nights: bedlessNights(trip, p.id, from) }));
+
+/** What a suggested place works out at, and who it wouldn't quite suit. */
+export function stayFit(trip: Trip, idea: Item<'idea'>) {
+  const { want, pass } = votesFor(trip, idea.id);
+  const nights = idea.from && idea.to ? daysBetween(idea.from, idea.to) : 0;
+  // Before everyone has voted, count on those sharing, or one early vote would
+  // make a cheap place look dear.
+  const likely = new Set([...want, ...trip.person.filter((p) => p.sharing && !pass.includes(p.id)).map((p) => p.id)]).size;
+  const booked = bookingOf(trip, idea.id);
+  const split = booked?.people?.length || Math.min(likely || Infinity, idea.sleeps ?? Infinity);
+  const bed = { ...idea, kind: 'stay', name: idea.title, people: want } as unknown as Item<'stay'>;
+  const housed = nights ? { ...trip, stay: [...trip.stay, bed] } : trip;
+  return {
+    nights,
+    /** Yen a person a night, if this many share it. */
+    each: idea.yen && nights && Number.isFinite(split) ? Math.ceil(idea.yen / nights / split) : 0,
+    split,
+    full: !!idea.sleeps && want.length > idea.sleeps,
+    /** Keen people it still leaves without a bed some nights. */
+    short: nights ? want.map((id) => ({ id, nights: bedlessNights(housed, id) })).filter((p) => p.nights.length > 0) : [],
+  };
+}
+
 /** Which ways they haven't said how they're travelling, if it's still ahead. */
 export function missingTravel(trip: Trip, person: string, today: string): ('arrive' | 'leave')[] {
   const here = calendarDays(trip).filter((d) => presence(trip, person, d) === 'in');
@@ -300,6 +332,7 @@ export const toVote = (trip: Trip, me: string, today: string): Item<'idea'>[] =>
     (i) =>
       i.category !== 'event' &&
       !(i.date && lastDay(i)! < today) &&
+      !(i.category === 'stay' && (bookingOf(trip, i.id) || (i.to && i.to <= today) || (hasSetDays(trip, me) && !bedlessNights(trip, me, today).length))) &&
       votesFor(trip, i.id).waiting.includes(me) &&
       !trip.rsvp.some((r) => r.idea === i.id && r.person === me && r.date === i.date)
   );
@@ -336,7 +369,9 @@ export function catchUp(
   me: string,
   since: (idea: string) => string
 ): News[] {
+  const sorted = trip.person.find((p) => p.id === me)?.sharing === false;
   return trip.idea
+    .filter((i) => !(sorted && i.category === 'stay'))
     .map((idea) => {
       const from = since(idea.id);
       const fresh = (x: { updatedAt: string; updatedBy?: string }) => x.updatedAt > from && x.updatedBy !== me;
@@ -360,9 +395,33 @@ export const matches = (trip: Trip, me: string): Item<'idea'>[] =>
   trip.idea
     .filter((i) => {
       const { want } = votesFor(trip, i.id);
-      return !i.date && want.includes(me) && want.length > 1;
+      return !i.date && i.category !== 'stay' && want.includes(me) && want.length > 1;
     })
     .sort((a, b) => score(trip, b.id) - score(trip, a.id));
+
+const cap = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
+
+/** "Shinjuku, Tokyo" and "shinjuku" are one area. */
+const areaKey = (area?: string): string => (area ?? '').split(',')[0].normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+
+/** Ideas by part of town, in the order given. Those without one come last. */
+export function byArea(ideas: Item<'idea'>[]): { area: string; ideas: Item<'idea'>[] }[] {
+  const groups = new Map<string, { area: string; ideas: Item<'idea'>[] }>();
+  for (const i of ideas) {
+    const key = areaKey(i.area);
+    if (!groups.has(key)) groups.set(key, { area: key && cap(i.area!.split(',')[0].trim()), ideas: [] });
+    groups.get(key)!.ideas.push(i);
+  }
+  return [...groups.values()].sort((a, b) => Number(!a.area) - Number(!b.area));
+}
+
+/** What else is on the list in the same part of town, best first. */
+export const nearby = (trip: Trip, idea: Item<'idea'>): Item<'idea'>[] =>
+  !areaKey(idea.area)
+    ? []
+    : trip.idea
+        .filter((o) => o.id !== idea.id && o.category !== 'stay' && areaKey(o.area) === areaKey(idea.area))
+        .sort((a, b) => score(trip, b.id) - score(trip, a.id));
 
 // --- Money -------------------------------------------------------------------
 
@@ -453,12 +512,13 @@ export function nudges(trip: Trip, me: string, today: string): Nudge[] {
       urgent: true,
     });
   }
-  const nights = bedlessNights(trip, me, today);
+  // Somebody who says they're sorted is, even if they haven't said where.
+  const nights = trip.person.find((p) => p.id === me)?.sharing === false ? [] : bedlessNights(trip, me, today);
   if (nights.length) {
     out.push({
       key: 'bed',
       text: `Nowhere to stay for ${n(nights.length, 'night', 'nights')}: ${runs(nights)}`,
-      to: 'info',
+      to: 'stays',
       urgent: nights[0] <= soon,
     });
   }
@@ -470,8 +530,10 @@ export function nudges(trip: Trip, me: string, today: string): Nudge[] {
       to: 'info',
     });
   }
-  const votes = toVote(trip, me, today);
+  const votes = toVote(trip, me, today).filter((i) => i.category !== 'stay');
   if (votes.length) out.push({ key: 'vote', text: `Vote on ${n(votes.length, 'idea', 'ideas')}`, to: 'vote' });
+  const beds = toVote(trip, me, today).length - votes.length;
+  if (beds) out.push({ key: 'vote-stay', text: `Vote on ${n(beds, 'place', 'places')} to stay`, to: 'stays' });
   const unsure = ahead
     .filter((i) => i.date && i.category !== 'event' && going(trip, i).unsure.includes(me) && !votes.includes(i))
     .sort((a, b) => a.date!.localeCompare(b.date!));

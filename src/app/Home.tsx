@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ALMANAC, EVENT, addDays, daysBetween, long, runs } from '../lib/dates.ts';
-import { bedlessNights, catchUp, dayTrouble, everyoneDays, going, hasSetDays, isOn, lastDay, nudges, sortTime, whoIsIn } from '../lib/trip.ts';
+import { bedlessNights, bookingOf, catchUp, dayTrouble, everyoneDays, going, hasSetDays, isOn, lastDay, nudges, sortTime, whoIsIn } from '../lib/trip.ts';
 import { Activity } from './Info.tsx';
 import { Badge, Badges, useNames, usePeople, useTrip } from './ui.tsx';
 
@@ -26,7 +26,8 @@ export default function Home() {
   const soon = ALMANAC.filter((a) => a.date >= today && a.date <= addDays(today, 7));
   const now = whoIsIn(trip, today).in;
   const stays = trip.stay.filter((s) => s.to >= today).sort((a, b) => a.from.localeCompare(b.from));
-  const bedless = trip.person.map((p) => ({ id: p.id, nights: bedlessNights(trip, p.id, today) })).filter((p) => p.nights.length > 0);
+  const places = trip.idea.filter((i) => i.category === 'stay' && !bookingOf(trip, i.id)).length;
+  const bedless = trip.person.filter((p) => p.sharing !== false).map((p) => ({ id: p.id, nights: bedlessNights(trip, p.id, today) })).filter((p) => p.nights.length > 0);
 
   return (
     <>
@@ -107,7 +108,10 @@ export default function Home() {
               </ul>
             </div>
           )}
-          <button type="button" className="btn" onClick={() => go('info')}>{stays.length ? 'Add or change' : 'Add a place to stay'}</button>
+          <p className="btns">
+            <button type="button" className="btn" onClick={() => go('stays')}>{places ? `See ${places} ${places === 1 ? 'suggestion' : 'suggestions'}` : 'Find a place together'}</button>
+            <button type="button" className="btn btn-quiet" onClick={() => go('stays')}>{stays.length ? 'Add or change a booking' : "I've booked one"}</button>
+          </p>
         </section>
 
         <section className="panel">

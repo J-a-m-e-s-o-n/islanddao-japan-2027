@@ -88,6 +88,20 @@ for (const [name, make] of stores) {
       await save(s, 'stay', 'flat-4', flat, 'kai');
     });
 
+    it('keeps places to stay off the calendar', async () => {
+      const s = await seeded();
+      const flat = { title: 'Flat', category: 'stay', from: '2027-03-06', to: '2027-03-12', yen: 180_000, sleeps: 4 };
+      await save(s, 'idea', 'flat', flat, 'sam');
+      await assert.rejects(save(s, 'idea', 'flat', { date: '2027-03-06' }, 'sam'), refuses(400, /not a day on the calendar/));
+      await assert.rejects(save(s, 'idea', 'flat', { to: '2027-03-06' }, 'sam'), refuses(400, /after check-in/));
+      await save(s, 'person', 'sam', { sharing: true }, 'sam');
+      await save(s, 'person', 'sam', { sharing: null }, 'sam');
+      const sam = (await readAll(s)).find((x) => x.id === 'sam') as any;
+      assert.deepEqual([sam.name, 'sharing' in sam], ['Sam', false]);
+      // Booked under the same id: the idea stays, with its votes and pictures.
+      await save(s, 'stay', 'flat', { name: 'Flat', from: '2027-03-06', to: '2027-03-12', people: ['sam'] }, 'sam');
+    });
+
     it('makes accounts, and lets only the right password in', async () => {
       const s = await make!();
       const sam = await createAccount(s, ' Sam ', 'noodles');

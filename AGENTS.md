@@ -45,6 +45,8 @@ pnpm trip days 2027-03-13 2027-03-15 maybe    # just these days
 pnpm trip days 2027-03-05 2027-03-06 out      # a gap in the middle
 pnpm trip idea "Name of place" category=food area=Shinjuku link=https://… notes="Why go"
 pnpm trip vote "name of place" want
+pnpm trip sharing yes                         # wants to share an Airbnb; "no" = sorted
+pnpm trip idea "Flat by the park" category=stay area=Shinjuku from=2027-03-06 to=2027-03-12 yen=180000 sleeps=4 link=https://…
 pnpm trip plan "name of place" 2027-03-09 19:00
 pnpm trip comment "name of place" "Closed Mondays"
 pnpm trip photo "name of place" https://…/picture.jpg https://…/page-its-from
@@ -79,7 +81,8 @@ pnpm trip delete idea <id>
    or addresses. Everyone with an account can read everything.
 
 Useful to know: dates and times are Japan's. An idea with a `date` is on the
-calendar. "Best days" come from who voted *and* who's in town, so they're only as
+calendar. Places to stay (`category=stay`) are voted on by whoever is sharing, and
+never get a date. "Best days" come from who voted *and* who's in town, so they're only as
 good as the days people have set. `pnpm trip deleted` lists what can be brought
 back with `pnpm trip restore <kind> <id>`.
 

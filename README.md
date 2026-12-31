@@ -8,7 +8,10 @@ A shared trip planner for a few friends going to
   stand out.
 - **Ideas:** add restaurants, sights and day trips, with pictures. Everyone swipes right for keen
   or left for pass, the site says when you match, and it suggests the
-  days when the people who are keen are around.
+  days when the people who are keen are around. Tabs for restaurants, shrines,
+  day trips and so on; sort by area, most wanted or newest.
+- **Stays:** where everyone's staying. Whoever still needs a place says so, suggests Airbnbs and votes on
+  them, and sees what each would cost per person.
 - **Plan:** a shared calendar with who's coming and what's booked, which you can
   subscribe to from Google or Apple Calendar.
 - **To-do and Money:** who's doing what, and who owes whom, in yen.
