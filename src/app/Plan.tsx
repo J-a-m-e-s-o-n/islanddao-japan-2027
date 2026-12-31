@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ALMANAC, EVENT, long, short, WD, weekday } from '../lib/dates.ts';
 import { SLOTS } from '../lib/schema.ts';
-import { calendarDays, going, isOn, presence, score, slotOf, sortTime, votesFor, whoIsIn } from '../lib/trip.ts';
+import { calendarDays, dayTrouble, going, isOn, presence, score, slotOf, sortTime, votesFor, whoIsIn } from '../lib/trip.ts';
 import { IdeaForm, statusOf } from './Ideas.tsx';
 import { Badges, Sheet, usePeople, useTrip } from './ui.tsx';
 
@@ -45,6 +45,7 @@ export default function Plan() {
                   <button key={i.id} type="button" className={`event${i.bookedBy ? ' event-booked' : ''}`} onClick={() => openIdea(i.id)}>
                     <span className="event-when">{i.time ?? (slot ? SLOTS.find((s) => s.key === slot)!.label : 'Any time')}</span>
                     <b>{i.title}</b>
+                    {dayTrouble(trip, i, d).shut && <small>Shut on {WD[weekday(d)]}</small>}
                     {statusOf(i) && <small>{statusOf(i)}</small>}
                     <span className="who"><Badges ids={g.going} /><Badges ids={g.unsure} faded /></span>
                   </button>

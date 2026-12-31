@@ -152,8 +152,9 @@ function fields(kind, pairs) {
   return out;
 }
 const put = async (kind, id, data, said) => {
-  await call('PUT', `/api/items/${kind}/${id}`, data);
+  const { warnings = [] } = await call('PUT', `/api/items/${kind}/${id}`, data);
   console.log(`✓ ${said}`);
+  for (const w of warnings) console.log(`! ${w}`);
 };
 
 const ideaLine = (i) => {
@@ -172,7 +173,7 @@ switch (cmd) {
     console.log(`  Everyone together: ${runs(everyoneDays(trip)) || 'no days yet'}`);
     console.log('\nTRAVEL AND STAYS');
     for (const t of trip.travel) console.log(`  ${long(t.date)} ${t.time ?? ''} ${nameOf(t.person)} ${t.direction === 'arrive' ? 'arrives' : 'leaves'}: ${t.text}  [${t.id}]`);
-    for (const s of trip.stay) console.log(`  ${long(s.from)} to ${long(s.to)}: ${s.name}${s.area ? `, ${s.area}` : ''}  [${s.id}]`);
+    for (const s of trip.stay) console.log(`  ${long(s.from)} to ${long(s.to)}: ${s.name}${s.area ? `, ${s.area}` : ''} · ${s.people?.length ? names(s.people) : 'everyone'}${s.notes ? ` · ${s.notes}` : ''}${s.link ? ` · ${s.link}` : ''}  [${s.id}]`);
     console.log('\nPLAN');
     for (const i of trip.idea.filter((x) => x.date).sort((a, b) => (a.date + (a.time ?? '99')).localeCompare(b.date + (b.time ?? '99')))) {
       console.log(`  ${long(i.date)} ${i.time ?? ''} ${i.title}${i.bookedBy ? ' (booked)' : i.needsBooking ? ' (NEEDS BOOKING)' : ''} · going: ${names(going(trip, i).going)}${going(trip, i).unsure.length ? ` · not sure: ${names(going(trip, i).unsure)}` : ''}  [${i.id}]`);

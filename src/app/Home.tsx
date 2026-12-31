@@ -1,7 +1,7 @@
 import { ALMANAC, EVENT, addDays, daysBetween, long, runs } from '../lib/dates.ts';
-import { everyoneDays, going, hasSetDays, isOn, lastDay, nudges, sortTime, whoIsIn } from '../lib/trip.ts';
+import { bedlessNights, dayTrouble, everyoneDays, going, hasSetDays, isOn, lastDay, nudges, sortTime, whoIsIn } from '../lib/trip.ts';
 import { Activity } from './Info.tsx';
-import { Badges, useNames, usePeople, useTrip } from './ui.tsx';
+import { Badge, Badges, useNames, usePeople, useTrip } from './ui.tsx';
 
 export default function Home() {
   const { trip, me, today, go, openIdea, open } = useTrip();
@@ -16,7 +16,7 @@ export default function Home() {
     ...trip.idea.filter((i) => i.date && lastDay(i)! >= today).map((i) => {
       const date = isOn(i, today) ? today : i.date!;
       const g = going(trip, i, date);
-      return { key: i.id, date, sort: sortTime(i), time: i.time, what: i.title, where: i.area, who: g.going, unsure: g.unsure, open: () => openIdea(i.id), flag: i.bookedBy ? 'Booked' : i.needsBooking ? 'Not booked' : '' };
+      return { key: i.id, date, sort: sortTime(i), time: i.time, what: i.title, where: i.area, who: g.going, unsure: g.unsure, open: () => openIdea(i.id), flag: dayTrouble(trip, i, date).shut ? 'Shut that day' : i.bookedBy ? 'Booked' : i.needsBooking ? 'Not booked' : '' };
     }),
     ...trip.travel.filter((t) => t.date >= today).map((t) => ({ key: t.id, date: t.date, sort: sortTime(t), time: t.time, unsure: [] as string[], what: `${name(t.person)} ${t.direction === 'arrive' ? 'arrives' : 'leaves'}`, where: t.text, who: [t.person], open: () => go('info'), flag: '' })),
   ]
@@ -24,6 +24,8 @@ export default function Home() {
     .slice(0, 6);
   const soon = ALMANAC.filter((a) => a.date >= today && a.date <= addDays(today, 7));
   const now = whoIsIn(trip, today).in;
+  const stays = trip.stay.filter((s) => s.to >= today).sort((a, b) => a.from.localeCompare(b.from));
+  const bedless = trip.person.map((p) => ({ id: p.id, nights: bedlessNights(trip, p.id, today) })).filter((p) => p.nights.length > 0);
 
   return (
     <>
@@ -80,12 +82,35 @@ export default function Home() {
           )}
           <button type="button" className="btn" onClick={() => go('days')}>See everyone's days</button>
         </section>
-      </div>
 
-      <section className="panel">
-        <h2>Latest changes</h2>
-        <Activity limit={5} brief />
-      </section>
+        <section className="panel">
+          <h2>Where we're staying</h2>
+          {stays.length === 0 && <p className="quiet">Nowhere yet. Add your Airbnb or hotel so everyone knows where to meet.</p>}
+          {stays.length > 0 && (
+            <ul className="plain">
+              {stays.map((s) => (
+                <li key={s.id} className="line-item">
+                  <span><b>{s.link ? <a href={s.link} target="_blank" rel="noopener noreferrer">{s.name}</a> : s.name}</b><small>{[s.area, `${long(s.from)} to ${long(s.to)}`].filter(Boolean).join(' · ')}</small>{s.people && <Badges ids={s.people} />}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {bedless.length > 0 && (
+            <div>
+              <h3>Still need a bed</h3>
+              <ul className="plain">
+                {bedless.map((p) => <li key={p.id} className="line-item"><Badge id={p.id} /><span>{name(p.id)}<small>{p.nights.length === 1 ? 'Night' : 'Nights'} of {runs(p.nights)}</small></span></li>)}
+              </ul>
+            </div>
+          )}
+          <button type="button" className="btn" onClick={() => go('info')}>{stays.length ? 'Add or change' : 'Add a place to stay'}</button>
+        </section>
+
+        <section className="panel">
+          <h2>Latest changes</h2>
+          <Activity limit={5} brief />
+        </section>
+      </div>
     </>
   );
 }
