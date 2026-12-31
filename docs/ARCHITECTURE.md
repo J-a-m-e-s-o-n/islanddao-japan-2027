@@ -22,7 +22,16 @@ prefer a new kind.
   once can't overwrite each other. Don't turn them into lists.
 - ⚠️ **Writes are compare-and-set** (`save` in `src/server/items.ts`). A change
   sends only the fields it touches. The server merges them onto the latest copy
-  and retries if someone got there first. `null` clears a field.
+  and retries if someone got there first. `null` clears a field. Someone's days
+  merge day by day.
+- ⚠️ **Forms send only what changed** since they opened (`changed` in
+  `src/app/client.ts`). Sending every field would undo whatever friends edited
+  while the form was open.
+- **Saving twice must be harmless.** A form keeps one id while it's open
+  (`useFormId`), and "Mark paid" gets its id from the debt, so a retry or two
+  people pressing at once is still one item.
+- **A plan that moves drops its booking and RSVPs** (`move` and `going` in
+  `src/lib/trip.ts`): they were for the old day.
 - **Deleting hides an item**, so it can be restored. Erasing is separate, final,
   and also scrubs the activity log.
 - ⚠️ **Existing data must keep validating.** New fields are optional. Tightening
@@ -39,6 +48,7 @@ in production, and a JSON file in `.data/` for `pnpm dev`.
 - ⚠️ **Keys start with `VERCEL_ENV`**, because previews share the production
   database. Without that, trying a branch would edit the real trip. Changing the
   prefix makes the current trip disappear from the site.
+- ⚠️ A cut-off reply from the database is an error, never an empty trip.
 - There's no fallback in production. Vercel's disk is temporary, so with no
   database the site refuses to start instead of losing what people type.
 
@@ -52,7 +62,8 @@ they are. The name on a change is taken on trust.
   and the calendar feed, whose address contains its own secret.
 - The page is public and static, so it must never contain trip data.
 - With a missing or short passcode, everything is refused.
-- Ten wrong guesses block that address for ten minutes.
+- Twenty wrong guesses block that address for ten minutes, counted before
+  they're checked. Agents and sign-ins are counted apart.
 - Cookie writes need an `x-trip` header, which other sites can't send.
 - Cookie and feed tokens come from a slow hash of the passcode, so changing it
   invalidates both.
@@ -60,11 +71,13 @@ they are. The name on a change is taken on trust.
 ## The app
 
 `src/app/client.ts` holds the page's copy of the trip. Changes show immediately,
-go to the server in order, and roll back with a message if refused. It checks for
+go to the server one at a time, and roll back with a message if refused. Forms
+stay open until the save has worked. It checks for
 other people's changes every 12 seconds, and ignores an answer that's older than
 something just changed here. The last copy is kept in `localStorage` for offline
 reading and cleared on sign-out. `public/sw.js` keeps the page itself available
-offline and never touches `/api`.
+offline and never touches `/api`. It replaces its saved page only once every file
+that page needs is saved too.
 
 Everything worked out from the data is a tested pure function in
 `src/lib/trip.ts`: overlaps, best days, who's coming, balances, and what's

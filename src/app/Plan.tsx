@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ALMANAC, EVENT, long, short, WD, weekday } from '../lib/dates.ts';
 import { SLOTS } from '../lib/schema.ts';
-import { calendarDays, going, presence, score, slotOf, votesFor, whoIsIn } from '../lib/trip.ts';
+import { calendarDays, going, isOn, presence, score, slotOf, sortTime, votesFor, whoIsIn } from '../lib/trip.ts';
 import { IdeaForm, statusOf } from './Ideas.tsx';
 import { Badges, Sheet, usePeople, useTrip } from './ui.tsx';
 
@@ -25,8 +25,8 @@ export default function Plan() {
         {days.map((d) => {
           const here = whoIsIn(trip, d);
           const plans = trip.idea
-            .filter((i) => i.date === d)
-            .sort((a, b) => (a.time ?? SLOTS.find((s) => s.key === a.slot)?.from ?? '99').localeCompare(b.time ?? SLOTS.find((s) => s.key === b.slot)?.from ?? '99'));
+            .filter((i) => isOn(i, d))
+            .sort((a, b) => sortTime(a).localeCompare(sortTime(b)));
           const moves = trip.travel.filter((t) => t.date === d);
           const nights = trip.stay.filter((s) => s.from === d);
           return (
@@ -40,12 +40,13 @@ export default function Plan() {
               {moves.map((t) => <p key={t.id} className="day-note">{t.time} {name(t.person)} {t.direction === 'arrive' ? 'arrives' : 'leaves'}</p>)}
               {plans.map((i) => {
                 const slot = slotOf(i);
+                const g = going(trip, i, d);
                 return (
                   <button key={i.id} type="button" className={`event${i.bookedBy ? ' event-booked' : ''}`} onClick={() => openIdea(i.id)}>
                     <span className="event-when">{i.time ?? (slot ? SLOTS.find((s) => s.key === slot)!.label : 'Any time')}</span>
                     <b>{i.title}</b>
                     {statusOf(i) && <small>{statusOf(i)}</small>}
-                    <Badges ids={going(trip, i).going} />
+                    <span className="who"><Badges ids={g.going} /><Badges ids={g.unsure} faded /></span>
                   </button>
                 );
               })}

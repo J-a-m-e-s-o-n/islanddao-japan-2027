@@ -50,13 +50,14 @@ Then ask for things like:
 2. In the project, open **Storage** and add **Upstash Redis**. The free plan is
    plenty for a small group. Connect it to the project.
 3. In **Settings → Environment Variables**, add `TRIP_PASSCODE`: at least 10
-   characters, and not something guessable like the event's name. A few random
-   words work well.
+   characters in plain English letters, numbers or symbols, and not something
+   guessable like the event's name. A few random words work well.
 4. **Redeploy**, so the settings take effect. Then open the site, join, and send
    your friends the address and passcode.
 
 Until the passcode and database are both there, the site refuses to open and
-tells you what's missing.
+tells you what's missing. Leave Vercel's "Automatically expose System Environment
+Variables" setting on, which is the default.
 
 **Good to know**
 

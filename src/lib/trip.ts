@@ -1,5 +1,5 @@
 /** Everything worked out FROM the stored items. Pure, so it can be tested. */
-import { EVENT, addDays, range, weekday } from './dates.ts';
+import { EVENT, addDays, long, range, short, weekday } from './dates.ts';
 import type { Item, Kind, Slot } from './schema.ts';
 import { SLOTS } from './schema.ts';
 
@@ -23,11 +23,32 @@ export function toTrip(items: Item[]): Trip {
 
 export type Presence = 'in' | 'maybe' | 'out' | 'unset';
 
-export const presence = (trip: Trip, person: string, day: string): Presence =>
-  trip.days.find((d) => d.id === person)?.days[day] ?? 'unset';
-
 export const hasSetDays = (trip: Trip, person: string): boolean =>
   Object.values(trip.days.find((d) => d.id === person)?.days ?? {}).some((v) => v !== 'out');
+
+/**
+ * Once someone has said when they're here, a day they didn't mention is a day
+ * they're away. "unset" is only for people who haven't answered at all.
+ */
+export const presence = (trip: Trip, person: string, day: string): Presence =>
+  trip.days.find((d) => d.id === person)?.days[day] ?? (hasSetDays(trip, person) ? 'out' : 'unset');
+
+export type DayMark = 'in' | 'maybe' | 'out';
+/** Only the days that change; null forgets one. The server merges it in. */
+export type DayChange = Record<string, DayMark | null>;
+
+export const mergeDays = (cur: Record<string, DayMark> = {}, change: DayChange): Record<string, DayMark> =>
+  Object.fromEntries(Object.entries({ ...cur, ...change }).filter(([, v]) => v !== null)) as Record<string, DayMark>;
+
+/**
+ * The change when someone says "I'm in town from–to". That's their stay, so
+ * days outside it stop counting; "maybe" and "away" only touch what they name.
+ */
+export function setSpan(trip: Trip, person: string, days: string[], mark: DayMark): DayChange {
+  const cur = trip.days.find((d) => d.id === person)?.days ?? {};
+  const cleared = mark === 'in' ? Object.keys(cur).filter((d) => cur[d] === 'in') : [];
+  return { ...Object.fromEntries(cleared.map((d) => [d, null])), ...Object.fromEntries(days.map((d) => [d, mark])) };
+}
 
 /**
  * The days the calendar shows: the event with a little either side, stretched
@@ -44,7 +65,7 @@ export function calendarDays(trip: Trip): string[] {
   };
   for (const d of trip.days)
     for (const [day, v] of Object.entries(d.days)) if (v !== 'out') reach(day);
-  trip.idea.forEach((i) => reach(i.date));
+  trip.idea.forEach((i) => (reach(i.date), reach(i.until)));
   trip.travel.forEach((t) => reach(t.date));
   trip.stay.forEach((s) => (reach(s.from), reach(s.to)));
   return range(from, to);
@@ -85,17 +106,68 @@ export const score = (trip: Trip, idea: string): number => {
 export const slotOf = (i: { time?: string; slot?: Slot }): Slot | undefined =>
   i.time ? [...SLOTS].reverse().find((s) => i.time! >= s.from)?.key ?? 'late' : i.slot;
 
+/** On the calendar that day, counting every day of something multi-day. */
+export const isOn = (i: Item<'idea'>, day: string): boolean =>
+  !!i.date && i.date <= day && day <= (i.until ?? i.date);
+
+/** The last day it's still relevant. */
+export const lastDay = (i: Item<'idea'>): string | undefined => i.until ?? i.date;
+
+/** "19:00", "Evening", or nothing. For sorting, `sortTime` fills the gaps. */
+export const sortTime = (i: { time?: string; slot?: Slot }): string =>
+  i.time ?? SLOTS.find((s) => s.key === i.slot)?.from ?? '99';
+
+const minutes = (t: string) => +t.slice(0, 2) * 60 + +t.slice(3);
+
+/** Could one person do both on the same day? */
+function sameTime(a: Item<'idea'>, b: Item<'idea'>): boolean {
+  if (a.category === 'daytrip' || b.category === 'daytrip') {
+    const other = a.category === 'daytrip' ? b : a;
+    return slotOf(other) !== 'late';
+  }
+  if (a.time && b.time) return Math.abs(minutes(a.time) - minutes(b.time)) < 120;
+  const [x, y] = [slotOf(a), slotOf(b)];
+  return !!x && x === y;
+}
+
+/** Other plans this person is down for at the same time. */
+export const doubleBooked = (trip: Trip, idea: Item<'idea'>, person: string): Item<'idea'>[] =>
+  !idea.date
+    ? []
+    : trip.idea.filter(
+        (o) => o.id !== idea.id && isOn(o, idea.date!) && sameTime(idea, o) && going(trip, o, idea.date).going.includes(person)
+      );
+
+/**
+ * What to save when a plan moves. A booking was for the old day and time, so it
+ * doesn't come along unless someone says the restaurant moved it too.
+ */
+export function move(idea: Item<'idea'>, date: string | null, time: string | null) {
+  const moved = !!idea.date && (idea.date !== date || (idea.time ?? null) !== time);
+  const unbook = moved && !!idea.bookedBy;
+  return {
+    unbook,
+    change: {
+      date,
+      time,
+      ...(idea.until && (!date || idea.until < date) ? { until: null } : {}),
+      ...(unbook ? { bookedBy: null, bookingNote: null, needsBooking: true } : {}),
+    },
+  };
+}
+
 /**
  * Who's going to something on the calendar. An RSVP wins; otherwise anyone
  * who's in town and didn't pass on it is assumed to be coming if they were
  * keen, and "not sure" if they never said.
  */
-export function going(trip: Trip, idea: Item<'idea'>) {
+export function going(trip: Trip, idea: Item<'idea'>, day: string | undefined = idea.date) {
   const out = { going: [] as string[], unsure: [] as string[], out: [] as string[] };
   const votes = votesFor(trip, idea.id);
   for (const p of trip.person) {
-    const r = trip.rsvp.find((x) => x.idea === idea.id && x.person === p.id)?.value;
-    const here = idea.date ? presence(trip, p.id, idea.date) : 'unset';
+    const answer = trip.rsvp.find((x) => x.idea === idea.id && x.person === p.id);
+    const r = answer && (!answer.date || answer.date === idea.date) ? answer.value : undefined;
+    const here = day ? presence(trip, p.id, day) : 'unset';
     if (r) out[r].push(p.id);
     else if (here === 'out' || votes.pass.includes(p.id)) out.out.push(p.id);
     else if (votes.want.includes(p.id) && here === 'in') out.going.push(p.id);
@@ -111,8 +183,22 @@ export interface DayFit {
   maybe: string[];
   /** Keen people who'd miss it. */
   missing: string[];
-  /** Other plans in the same part of the day. */
+  /** Keen people who haven't said when they're here. */
+  unknown: string[];
+  /** Plans at the same time that someone keen is already going to. */
   clashes: string[];
+}
+
+/** In town that day, and not still on a plane for that part of it. */
+function presentFor(trip: Trip, person: string, day: string, slot?: Slot): Presence {
+  const p = presence(trip, person, day);
+  if ((p !== 'in' && p !== 'maybe') || !slot) return p;
+  const from = SLOTS.find((s) => s.key === slot)!.from;
+  const late = trip.travel.some(
+    (t) => t.person === person && t.date === day && !!t.time &&
+      (t.direction === 'arrive' ? t.time > from : t.time <= from)
+  );
+  return late ? 'out' : p;
 }
 
 /**
@@ -131,20 +217,19 @@ export function bestDays(trip: Trip, idea: Item<'idea'>, today: string, limit = 
   return calendarDays(trip)
     .filter((d) => d >= today && !idea.closed?.includes(weekday(d)))
     .map((d) => {
-      const here = keen.filter((p) => presence(trip, p, d) === 'in');
-      const maybe = keen.filter((p) => presence(trip, p, d) === 'maybe');
-      const sameDay = trip.idea.filter((o) => o.date === d && o.id !== idea.id);
-      // A day trip takes the whole day; otherwise only the same slot clashes.
-      const clashes = sameDay.filter((o) => {
-        if (idea.category === 'daytrip' || o.category === 'daytrip') return true;
-        const other = slotOf(o);
-        return !!slot && !!other && slot === other;
-      });
+      const by = (x: Presence) => keen.filter((p) => presentFor(trip, p, d, slot) === x);
+      const here = by('in');
+      const maybe = by('maybe');
+      const sameDay = trip.idea.filter((o) => isOn(o, d) && o.id !== idea.id);
+      // Two groups doing different things is fine. It only clashes if someone
+      // who wants this is already going to the other.
+      const clashes = sameDay.filter((o) => sameTime(idea, o) && going(trip, o, d).going.some((p) => keen.includes(p)));
       return {
         date: d,
         here,
         maybe,
-        missing: keen.filter((p) => !here.includes(p) && !maybe.includes(p)),
+        missing: by('out'),
+        unknown: by('unset'),
         clashes: clashes.map((c) => c.title),
         score: here.length * 10 + maybe.length * 4 - clashes.length * 12 - sameDay.length,
       };
@@ -161,6 +246,11 @@ export function balances(trip: Trip): Map<string, number> {
   const net = new Map(trip.person.map((p) => [p.id, 0]));
   const add = (p: string, n: number) => net.set(p, (net.get(p) ?? 0) + n);
   for (const e of trip.expense) {
+    if (e.amounts) {
+      add(e.paidBy, e.yen);
+      for (const [p, n] of Object.entries(e.amounts)) add(p, -n);
+      continue;
+    }
     const split = [...new Set(e.split)].sort();
     const each = Math.floor(e.yen / split.length);
     const spare = e.yen - each * split.length;
@@ -211,7 +301,8 @@ export function todoState(trip: Trip, todo: Item<'todo'>) {
 export interface Nudge {
   key: string;
   text: string;
-  to: 'days' | 'ideas' | 'calendar' | 'todos' | 'money' | 'info';
+  /** Where to go: a page's address, `vote`, or `plan/<idea>` to open one. */
+  to: string;
   urgent?: boolean;
 }
 
@@ -223,22 +314,31 @@ export function nudges(trip: Trip, me: string, today: string): Nudge[] {
     out.push({ key: 'days', text: "Say which days you're in town", to: 'days', urgent: true });
   }
   const soon = addDays(today, 7);
-  for (const i of trip.idea) {
-    if (i.needsBooking && !i.bookedBy && i.bookBy && i.bookBy <= soon && (!i.date || i.date >= today)) {
-      out.push({
-        key: `book-${i.id}`,
-        text: `${i.title} needs booking ${i.bookBy < today ? '(deadline passed)' : `by ${i.bookBy.slice(5).replace('-', '/')}`}`,
-        to: 'ideas',
-        urgent: true,
-      });
-    }
+  const ahead = trip.idea.filter((i) => !i.date || lastDay(i)! >= today);
+  for (const i of ahead) {
+    // With no deadline, the plan's own day is one.
+    const due = i.bookBy ?? i.date;
+    if (!i.needsBooking || i.bookedBy || !due || due > soon) continue;
+    if (i.booker && i.booker !== me) continue;
+    const by = i.bookBy ? (i.bookBy < today ? `by ${short(i.bookBy)}, which has passed` : `by ${short(i.bookBy)}`) : `for ${short(i.date!)}`;
+    out.push({
+      key: `book-${i.id}`,
+      text: i.booker ? `Book ${i.title} ${by}` : `${i.title} needs booking ${by}, and nobody's on it`,
+      to: `${i.date ? 'plan' : 'ideas'}/${i.id}`,
+      urgent: true,
+    });
   }
-  const toVote = trip.idea.filter(
-    (i) => i.category !== 'event' && (!i.date || i.date >= today) && votesFor(trip, i.id).waiting.includes(me)
-  );
-  if (toVote.length) out.push({ key: 'vote', text: `Vote on ${n(toVote.length, 'idea', 'ideas')}`, to: 'ideas' });
-  const unsure = trip.idea.filter((i) => i.date && i.date >= today && i.category !== 'event' && going(trip, i).unsure.includes(me) && !toVote.includes(i));
-  if (unsure.length) out.push({ key: 'rsvp', text: `Say if you're coming to ${n(unsure.length, 'plan', 'plans')}`, to: 'calendar' });
+  // Saying "I'm in" to a plan is an answer; don't ask for a vote as well.
+  const answered = (i: Item<'idea'>) => trip.rsvp.some((r) => r.idea === i.id && r.person === me && r.date === i.date);
+  const toVote = ahead.filter((i) => i.category !== 'event' && !answered(i) && votesFor(trip, i.id).waiting.includes(me));
+  if (toVote.length) out.push({ key: 'vote', text: `Vote on ${n(toVote.length, 'idea', 'ideas')}`, to: 'vote' });
+  const unsure = ahead
+    .filter((i) => i.date && i.category !== 'event' && going(trip, i).unsure.includes(me) && !toVote.includes(i))
+    .sort((a, b) => a.date!.localeCompare(b.date!));
+  for (const i of unsure.slice(0, 3)) {
+    out.push({ key: `rsvp-${i.id}`, text: `Are you coming to ${i.title}, ${long(i.date!)}?`, to: `plan/${i.id}`, urgent: i.date! <= addDays(today, 2) });
+  }
+  if (unsure.length > 3) out.push({ key: 'rsvp', text: `${n(unsure.length - 3, 'more plan', 'more plans')} to answer`, to: 'plan' });
   const mine = trip.todo.filter((t) => todoState(trip, t).left.includes(me));
   if (mine.length) {
     out.push({

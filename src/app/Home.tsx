@@ -1,5 +1,5 @@
 import { ALMANAC, EVENT, addDays, daysBetween, long, runs } from '../lib/dates.ts';
-import { everyoneDays, going, hasSetDays, nudges, whoIsIn } from '../lib/trip.ts';
+import { everyoneDays, going, hasSetDays, isOn, lastDay, nudges, sortTime, whoIsIn } from '../lib/trip.ts';
 import { Activity } from './Info.tsx';
 import { Badges, useNames, usePeople, useTrip } from './ui.tsx';
 
@@ -13,10 +13,14 @@ export default function Home() {
   const unset = trip.person.filter((p) => !hasSetDays(trip, p.id));
 
   const board = [
-    ...trip.idea.filter((i) => i.date && i.date >= today).map((i) => ({ key: i.id, date: i.date!, time: i.time, what: i.title, where: i.area, who: going(trip, i).going, open: () => openIdea(i.id), flag: i.bookedBy ? 'Booked' : i.needsBooking ? 'Not booked' : '' })),
-    ...trip.travel.filter((t) => t.date >= today).map((t) => ({ key: t.id, date: t.date, time: t.time, what: `${name(t.person)} ${t.direction === 'arrive' ? 'arrives' : 'leaves'}`, where: t.text, who: [t.person], open: () => go('info'), flag: '' })),
+    ...trip.idea.filter((i) => i.date && lastDay(i)! >= today).map((i) => {
+      const date = isOn(i, today) ? today : i.date!;
+      const g = going(trip, i, date);
+      return { key: i.id, date, sort: sortTime(i), time: i.time, what: i.title, where: i.area, who: g.going, unsure: g.unsure, open: () => openIdea(i.id), flag: i.bookedBy ? 'Booked' : i.needsBooking ? 'Not booked' : '' };
+    }),
+    ...trip.travel.filter((t) => t.date >= today).map((t) => ({ key: t.id, date: t.date, sort: sortTime(t), time: t.time, unsure: [] as string[], what: `${name(t.person)} ${t.direction === 'arrive' ? 'arrives' : 'leaves'}`, where: t.text, who: [t.person], open: () => go('info'), flag: '' })),
   ]
-    .sort((a, b) => a.date.localeCompare(b.date) || (a.time ?? '99').localeCompare(b.time ?? '99'))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.sort.localeCompare(b.sort))
     .slice(0, 6);
   const soon = ALMANAC.filter((a) => a.date >= today && a.date <= addDays(today, 7));
   const now = whoIsIn(trip, today).in;
@@ -37,7 +41,7 @@ export default function Home() {
                 <button type="button" onClick={b.open}>
                   <span className="board-when">{b.date === today ? 'Today' : long(b.date)}<b>{b.time ?? ''}</b></span>
                   <span className="board-what">{b.what}<small>{[b.where, b.flag].filter(Boolean).join(' · ')}</small></span>
-                  <Badges ids={b.who} />
+                  <span className="who"><Badges ids={b.who} /><Badges ids={b.unsure} faded /></span>
                 </button>
               </li>
             ))}
@@ -55,7 +59,7 @@ export default function Home() {
             <ul className="nudges">
               {todo.map((n) => (
                 <li key={n.key}>
-                  <button type="button" onClick={() => go(n.to === 'calendar' ? 'plan' : n.to)}>
+                  <button type="button" onClick={() => go(n.to)}>
                     <span>{n.text}</span>
                     {n.urgent && <em>Soon</em>}
                   </button>
@@ -68,11 +72,11 @@ export default function Home() {
         <section className="panel">
           <h2>All here together</h2>
           {trip.person.length < 2 ? (
-            <p className="quiet">You're the only one here so far. Send the invite link from Info.</p>
+            <p className="quiet">You're the only one here so far. Send your friends this site's address and the passcode.</p>
           ) : together.length > 0 ? (
             <p className="big-line">{runs(together)}<small>{together.length} {together.length === 1 ? 'day' : 'days'}. Good for the big group plans.</small></p>
           ) : (
-            <p className="quiet">{unset.length > 0 ? `Still need days from ${names(unset.map((p) => p.id))}.` : 'No single day works for everyone. Days shows the best partial overlap.'}</p>
+            <p className="quiet">{unset.length > 0 ? `Shows up once everyone has set their days. Still to go: ${names(unset.map((p) => p.id))}.` : 'No single day works for everyone. Days shows the best partial overlap.'}</p>
           )}
           <button type="button" className="btn" onClick={() => go('days')}>See everyone's days</button>
         </section>

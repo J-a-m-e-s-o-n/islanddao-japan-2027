@@ -96,9 +96,11 @@ describe('deployed build', { skip }, () => {
 
   it('stops someone guessing, without locking out everyone else', async () => {
     const guess = (passcode: string, ip: string) => app.call('POST', '/api/session', { 'x-forwarded-for': ip }, { passcode });
-    for (let i = 0; i < 10; i++) assert.equal((await guess('wrong', '6.6.6.6')).status, 401);
+    const burst = await Promise.all(Array.from({ length: 60 }, () => guess('wrong', '6.6.6.6')));
+    assert.equal(burst.filter((r) => r.status === 401).length, 20);
     assert.equal((await guess(CODE, '6.6.6.6')).status, 429);
-    assert.equal((await guess(CODE, '7.7.7.7')).status, 200);
+    // Signing in correctly never uses up tries.
+    for (let i = 0; i < 25; i++) assert.equal((await guess(CODE, '7.7.7.7')).status, 200);
   });
 
   it('keeps preview deployments away from the real trip', async () => {
@@ -115,6 +117,8 @@ describe('deployed build', { skip }, () => {
       [{ KV_REST_API_URL: redis.url, KV_REST_API_TOKEN: redis.token }, /TRIP_PASSCODE is not set/],
       [{ TRIP_PASSCODE: 'short', KV_REST_API_URL: redis.url, KV_REST_API_TOKEN: redis.token }, /too short/],
       [{ TRIP_PASSCODE: CODE }, /No database/],
+      [{ TRIP_PASSCODE: '東京でラーメンを食べよう', KV_REST_API_URL: redis.url, KV_REST_API_TOKEN: redis.token }, /plain English/],
+      [{ TRIP_PASSCODE: CODE, KV_REST_API_URL: redis.url, KV_REST_API_TOKEN: redis.token }, /VERCEL_ENV is missing/],
     ];
     await Promise.all(cases.map(async ([env, message]) => {
       const a = await deploy(env);

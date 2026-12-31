@@ -19,6 +19,8 @@ export interface LogEntry {
   kind: string;
   id: string;
   label: string;
+  /** "now Tue 16 Mar 20:30", "booked" */
+  detail?: string;
 }
 
 export interface Store {
@@ -31,9 +33,10 @@ export interface Store {
   cas(key: string, expected: string | null, next: string, entry: LogEntry): Promise<boolean>;
   /** Removes an item and every log line about it. Not undoable. */
   erase(keys: string[]): Promise<void>;
-  /** Counts attempts under `key`; the count resets after `seconds`. */
+  /** Counts an attempt under `key`; the count resets after `seconds`. */
   hit(key: string, seconds: number): Promise<number>;
-  hits(key: string): Promise<number>;
+  /** Takes one back. */
+  unhit(key: string): Promise<void>;
 }
 
 const LOG_MAX = 500;
@@ -67,6 +70,10 @@ local n = redis.call('INCR', KEYS[1])
 if n == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
 return n`;
 
+const UNHIT = `
+if tonumber(redis.call('GET', KEYS[1]) or '0') > 0 then redis.call('DECR', KEYS[1]) end
+return 1`;
+
 export function redisStore(url: string, token: string, prefix: string): Store {
   const items = `${prefix}:items`;
   const rev = `${prefix}:rev`;
@@ -79,9 +86,11 @@ export function redisStore(url: string, token: string, prefix: string): Store {
       body: JSON.stringify(command),
       signal: AbortSignal.timeout(8000),
     });
-    const body = (await res.json().catch(() => ({}))) as { result?: T; error?: string };
-    if (!res.ok || body.error) {
-      throw new Error(`Redis ${command[0]} failed (${res.status}): ${body.error ?? 'no detail'}`);
+    const body = (await res.json().catch(() => null)) as { result?: T; error?: string } | null;
+    // A reply that was cut short must never be mistaken for "nothing there":
+    // that would show everyone an empty trip.
+    if (!res.ok || !body || body.error || !('result' in body)) {
+      throw new Error(`Redis ${command[0]} failed (${res.status}): ${body?.error ?? 'incomplete reply'}`);
     }
     return body.result as T;
   }
@@ -102,7 +111,9 @@ export function redisStore(url: string, token: string, prefix: string): Store {
       await run('EVAL', ERASE, 3, items, rev, log, ...keys);
     },
     hit: (key, seconds) => run<number>('EVAL', HIT, 1, `${prefix}:hits:${key}`, seconds),
-    hits: async (key) => Number((await run<string | null>('GET', `${prefix}:hits:${key}`)) ?? 0),
+    unhit: async (key) => {
+      await run('EVAL', UNHIT, 1, `${prefix}:hits:${key}`);
+    },
   };
 }
 
@@ -172,6 +183,9 @@ export function fileStore(path: string): Store {
       counts.set(key, c);
       return c.n;
     },
-    hits: async (key) => live(key)?.n ?? 0,
+    unhit: async (key) => {
+      const c = live(key);
+      if (c && c.n > 0) c.n--;
+    },
   };
 }

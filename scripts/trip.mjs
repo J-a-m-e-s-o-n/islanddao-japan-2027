@@ -5,7 +5,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { bestDays, everyoneDays, going, nudges, settlements, todoState, toTrip, votesFor } from '../src/lib/trip.ts';
+import { bestDays, everyoneDays, going, move, nudges, settlements, setSpan, todoState, toTrip, votesFor } from '../src/lib/trip.ts';
 import { long, range, runs, todayInJapan } from '../src/lib/dates.ts';
 import { KINDS, SCHEMAS, SLOTS, CATEGORIES } from '../src/lib/schema.ts';
 
@@ -20,18 +20,23 @@ Look
   fields [kind]                     What can be set on each kind of item
 
 Change (as the person in TRIP_ME)
-  days <from> <to> [in|maybe|out]   e.g. days 2027-03-01 2027-03-12
+  days <from> <to>                  Your whole stay; replaces the old one
+  days <from> <to> maybe|out        Just those days. For a gap: set the stay, then "out"
   idea "<title>" [field=value ...]  e.g. idea "Ramen place" category=food area=Shinjuku
   vote <idea> <want|maybe|pass>
-  plan <idea> <date> [HH:MM]        Put an idea on the calendar
+  plan <idea> <date> [HH:MM]        Put an idea on the calendar, or move it
+  book <idea> [me|done] ["details"]  Say you'll book it, or that it's booked
   unplan <idea>
   coming <idea> <going|out>
   comment <idea> "<text>"
   done <to-do>                      Tick it off (undo: undone <to-do>)
 
 Anything else
-  set <kind> <id|new> field=value ...    Lists: split=a,b   Clear: field=   Text with = is fine
-  delete <kind> <id>                     Restorable: restore <kind> <id>
+  set <kind> <id|new> field=value ...    Lists: split=a,b   Clear: field=
+                                         Uneven split: amounts=Sam:3000,Kai:1500
+  delete <kind> <id>
+  deleted                           What can be brought back
+  restore <kind> <id>
 
 <idea> and <to-do> can be an id or part of the title.
 Set TRIP_URL, TRIP_PASSCODE and TRIP_ME in .env (see .env.example).`;
@@ -103,7 +108,17 @@ const find = (kind, q) => {
 };
 const newId = (s = '') => `${s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32).replace(/-+$/, '') || 'x'}-${randomBytes(3).toString('hex')}`;
 
-const LISTS = { closed: Number, split: String, people: String };
+const number = (k, v) => {
+  const n = Number(v);
+  if (v.trim() === '' || !Number.isFinite(n)) fail(`${k} needs a plain number, not "${v}".`);
+  return n;
+};
+const flag = (k, v) => {
+  if (/^(true|yes|1)$/i.test(v)) return true;
+  if (/^(false|no|0)$/i.test(v)) return false;
+  return fail(`${k} should be yes or no, not "${v}".`);
+};
+const LISTS = { closed: (v) => number('closed', v), split: String, people: String };
 const NUMBERS = ['yen', 'cost', 'line'];
 const FLAGS = ['needsBooking', 'settle'];
 function fields(kind, pairs) {
@@ -115,15 +130,25 @@ function fields(kind, pairs) {
     const v = p.slice(at + 1);
     if (!Object.hasOwn(shapeOf(kind), k)) fail(`${kind} has no field "${k}". Fields: ${Object.keys(shapeOf(kind)).join(', ')}.`);
     if (v === '') out[k] = null;
+    else if (k === 'amounts') out[k] = Object.fromEntries(v.split(',').map((x) => [x.slice(0, x.lastIndexOf(':')).trim(), number(k, x.slice(x.lastIndexOf(':') + 1))]));
     else if (LISTS[k]) out[k] = v.split(',').map((x) => LISTS[k](x.trim()));
-    else if (NUMBERS.includes(k)) out[k] = Number(v);
-    else if (FLAGS.includes(k)) out[k] = v === 'true' || v === 'yes';
+    else if (NUMBERS.includes(k)) out[k] = number(k, v);
+    else if (FLAGS.includes(k)) out[k] = flag(k, v);
     else out[k] = v;
   }
   // People can be written as names.
-  const person = (x) => trip.person.find((p) => p.id === x || p.name.toLowerCase() === String(x).toLowerCase())?.id ?? x;
-  for (const k of ['person', 'paidBy', 'bookedBy', 'who']) if (typeof out[k] === 'string') out[k] = person(out[k]);
+  const person = (x) => {
+    if (trip.person.some((p) => p.id === x)) return x;
+    const hits = trip.person.filter((p) => p.name.toLowerCase() === String(x).toLowerCase());
+    if (hits.length > 1) fail(`Two people are called ${x}. Use an id: ${hits.map((p) => p.id).join(', ')}`);
+    return hits[0]?.id ?? x;
+  };
+  for (const k of ['person', 'paidBy', 'bookedBy', 'booker', 'who']) if (typeof out[k] === 'string') out[k] = person(out[k]);
   for (const k of ['split', 'people']) if (out[k]) out[k] = out[k].map(person);
+  if (out.amounts) {
+    out.amounts = Object.fromEntries(Object.entries(out.amounts).map(([p, n]) => [person(p), n]));
+    out.split ??= Object.keys(out.amounts);
+  }
   return out;
 }
 const put = async (kind, id, data, said) => {
@@ -133,7 +158,7 @@ const put = async (kind, id, data, said) => {
 
 const ideaLine = (i) => {
   const v = votesFor(trip, i.id);
-  return `${i.title}  [${i.id}]\n    ${[i.category, i.area, i.date && `${long(i.date)} ${i.time ?? ''}`.trim(), i.bookedBy ? 'booked' : i.needsBooking && 'NEEDS BOOKING'].filter(Boolean).join(' · ')}\n    keen: ${names(v.want)} · maybe: ${names(v.maybe)} · pass: ${names(v.pass)} · not voted: ${names(v.waiting)}`;
+  return `${i.title}  [${i.id}]\n    ${[i.category, i.area, i.date && `${long(i.date)} ${i.time ?? ''}`.trim(), i.bookedBy ? 'booked' : i.needsBooking && (i.booker ? `${nameOf(i.booker)} is booking it` : 'NEEDS BOOKING')].filter(Boolean).join(' · ')}\n    keen: ${names(v.want)} · maybe: ${names(v.maybe)} · pass: ${names(v.pass)} · not voted: ${names(v.waiting)}`;
 };
 
 switch (cmd) {
@@ -150,7 +175,7 @@ switch (cmd) {
     for (const s of trip.stay) console.log(`  ${long(s.from)} to ${long(s.to)}: ${s.name}${s.area ? `, ${s.area}` : ''}  [${s.id}]`);
     console.log('\nPLAN');
     for (const i of trip.idea.filter((x) => x.date).sort((a, b) => (a.date + (a.time ?? '99')).localeCompare(b.date + (b.time ?? '99')))) {
-      console.log(`  ${long(i.date)} ${i.time ?? ''} ${i.title}${i.bookedBy ? ' (booked)' : i.needsBooking ? ' (NEEDS BOOKING)' : ''} · going: ${names(going(trip, i).going)}  [${i.id}]`);
+      console.log(`  ${long(i.date)} ${i.time ?? ''} ${i.title}${i.bookedBy ? ' (booked)' : i.needsBooking ? ' (NEEDS BOOKING)' : ''} · going: ${names(going(trip, i).going)}${going(trip, i).unsure.length ? ` · not sure: ${names(going(trip, i).unsure)}` : ''}  [${i.id}]`);
     }
     console.log('\nIDEAS WITHOUT A DAY');
     for (const i of trip.idea.filter((x) => !x.date)) console.log(`  ${ideaLine(i).replace(/\n/g, '\n  ')}`);
@@ -172,7 +197,7 @@ switch (cmd) {
   case 'ideas':
     for (const i of trip.idea) {
       console.log(ideaLine(i));
-      if (!i.date) for (const d of bestDays(trip, i, today, 3)) console.log(`    fits ${long(d.date)}: ${names(d.here)}${d.maybe.length ? ` (maybe ${names(d.maybe)})` : ''}${d.clashes.length ? ` · clashes with ${d.clashes.join(', ')}` : ''}`);
+      if (!i.date) for (const d of bestDays(trip, i, today, 3)) console.log(`    fits ${long(d.date)}: ${names(d.here)}${d.maybe.length ? ` (maybe ${names(d.maybe)})` : ''}${d.unknown.length ? ` · ${names(d.unknown)} hasn't set days` : ''}${d.clashes.length ? ` · clashes with ${d.clashes.join(', ')}` : ''}`);
       for (const c of trip.comment.filter((x) => x.idea === i.id)) console.log(`    ${nameOf(c.person)}: ${c.text}`);
     }
     if (!trip.idea.length) console.log('No ideas yet.');
@@ -185,8 +210,10 @@ switch (cmd) {
     const [from, to, mark = 'in'] = args;
     const p = needMe();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from ?? '') || !/^\d{4}-\d{2}-\d{2}$/.test(to ?? '') || from > to) fail('Use: days 2027-03-01 2027-03-12 [in|maybe|out]');
-    const cur = trip.days.find((d) => d.id === p.id)?.days ?? {};
-    await put('days', p.id, { days: { ...cur, ...Object.fromEntries(range(from, to).map((d) => [d, mark])) } }, `${p.name}: ${mark} ${runs(range(from, to))}`);
+    if (!['in', 'maybe', 'out'].includes(mark)) fail(`"${mark}" should be in, maybe or out.`);
+    const { item } = await call('PUT', `/api/items/days/${p.id}`, { days: setSpan(trip, p.id, range(from, to), mark) });
+    const on = (v) => runs(Object.keys(item.days).filter((d) => item.days[d] === v).sort());
+    console.log(`✓ ${p.name} is now in town ${on('in') || 'on no days'}${on('maybe') ? `, maybe ${on('maybe')}` : ''}`);
     break;
   }
   case 'idea': {
@@ -211,18 +238,30 @@ switch (cmd) {
   case 'plan': {
     const i = find('idea', args[0]);
     if (!args[1]) fail('Which day? plan <idea> 2027-03-08 19:00');
-    await put('idea', i.id, { date: args[1], ...(args[2] ? { time: args[2] } : {}) }, `${i.title} is on ${args[1]} ${args[2] ?? ''}`);
+    const { change, unbook } = move(i, args[1], args[2] ?? (i.date === args[1] ? i.time : null) ?? null);
+    await put('idea', i.id, change, `${i.title} is on ${args[1]} ${args[2] ?? ''}`);
+    if (unbook) console.log(`! It was booked by ${nameOf(i.bookedBy)} for ${long(i.date)} ${i.time ?? ''}. That booking has been cleared: tell them, or put it back with "book ${i.id} done" if it moved too.`);
     break;
   }
   case 'unplan': {
     const i = find('idea', args[0]);
-    await put('idea', i.id, { date: null, time: null }, `${i.title} is off the calendar`);
+    const { change, unbook } = move(i, null, null);
+    await put('idea', i.id, change, `${i.title} is off the calendar`);
+    if (unbook) console.log(`! It was booked by ${nameOf(i.bookedBy)}, who may need to cancel.`);
+    break;
+  }
+  case 'book': {
+    const p = needMe();
+    const i = find('idea', args[0]);
+    if ((args[1] ?? 'me') === 'me') await put('idea', i.id, { booker: p.id, needsBooking: true }, `${p.name} will book ${i.title}`);
+    else if (args[1] === 'done') await put('idea', i.id, { bookedBy: p.id, bookingNote: args[2] ?? null }, `${i.title} is booked`);
+    else fail('Use: book <idea> me, or book <idea> done "Table for 4"');
     break;
   }
   case 'coming': {
     const p = needMe();
     const i = find('idea', args[0]);
-    await put('rsvp', `${i.id}.${p.id}`, { idea: i.id, person: p.id, value: args[1] }, `${p.name}: ${args[1]} for ${i.title}`);
+    await put('rsvp', `${i.id}.${p.id}`, { idea: i.id, person: p.id, value: args[1], ...(i.date ? { date: i.date } : {}) }, `${p.name}: ${args[1]} for ${i.title}`);
     break;
   }
   case 'comment': {
@@ -254,6 +293,9 @@ switch (cmd) {
     await put(kind, real, data, `Saved ${kind} ${real}`);
     break;
   }
+  case 'deleted':
+    for (const i of items.filter((x) => x.deletedAt && !['vote', 'rsvp', 'tick'].includes(x.kind))) console.log(`  ${i.kind} ${i.id}: ${i.title ?? i.name ?? i.text ?? ''}`);
+    break;
   case 'delete':
     if (!args[1]) fail('Use: delete <kind> <id>');
     await call('DELETE', `/api/items/${args[0]}/${args[1]}`);

@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { long, range, runs, todayInJapan } from '../src/lib/dates.ts';
 import { toIcs } from '../src/lib/ics.ts';
 import type { Item } from '../src/lib/schema.ts';
-import { balances, bestDays, calendarDays, everyoneDays, going, nudges, settlements, slotOf, todoState, toTrip, votesFor } from '../src/lib/trip.ts';
+import { balances, bestDays, calendarDays, everyoneDays, doubleBooked, going, move, nudges, settlements, slotOf, todoState, toTrip, votesFor, mergeDays, setSpan } from '../src/lib/trip.ts';
 
 let t = 0;
 const item = (kind: string, id: string, d: object = {}): Item =>
@@ -34,6 +34,17 @@ describe('days in town', () => {
   it('finds days everyone is definitely here', () => {
     assert.deepEqual(everyoneDays(toTrip(base)), ['2027-03-10', '2027-03-12']);
   });
+  it('treats days outside a stay as away, but only once a stay is set', () => {
+    const on = item('idea', 'z', { title: 'Z', category: 'food', date: '2027-03-16' }) as Item<'idea'>;
+    const t = toTrip([...base, item('person', 'd', { name: 'D', line: 4 }), on]);
+    assert.deepEqual(going(t, on), { going: [], unsure: ['a', 'c', 'd'], out: ['b'] });
+  });
+  it('replaces a stay instead of adding to it, and keeps maybes', () => {
+    const t = toTrip([...people, item('days', 'a', { days: { ...days('2027-03-01', '2027-03-19'), '2027-03-20': 'maybe' } })]);
+    const was = t.days[0].days;
+    assert.deepEqual(mergeDays(was, setSpan(t, 'a', range('2027-03-04', '2027-03-06'), 'in')), { ...days('2027-03-04', '2027-03-06'), '2027-03-20': 'maybe' });
+    assert.deepEqual(setSpan(t, 'a', ['2027-03-10'], 'out'), { '2027-03-10': 'out' });
+  });
   it('stretches the calendar for people who stay on, not for days marked out', () => {
     const d = calendarDays(toTrip([...base, item('person', 'd', { name: 'D', line: 3 }), item('days', 'd', { days: { '2027-03-28': 'in', '2027-05-01': 'out' } })]));
     assert.equal(d[0], '2027-02-27');
@@ -51,9 +62,36 @@ describe('ideas', () => {
     assert.deepEqual(fit[0].missing, []);
     assert.ok(!fit.some((f) => f.date === '2027-03-10'));
   });
+  it('only calls it a clash when someone keen is already going', () => {
+    const other = item('idea', 'y', { title: 'Y', category: 'food', date: '2027-03-12', time: '19:00' });
+    const all = [...base, idea, other, vote('a', 'want'), vote('b', 'want'), vote('c', 'want', 'y')];
+    assert.deepEqual(bestDays(toTrip(all), idea, '2027-03-12', 1)[0].clashes, []);
+    const both = toTrip([...all, vote('a', 'want', 'y')]);
+    assert.deepEqual(bestDays(both, idea, '2027-03-12', 9).find((f) => f.date === '2027-03-12')!.clashes, ['Y']);
+    assert.deepEqual(doubleBooked(both, { ...idea, date: '2027-03-12', time: '20:00' } as Item<'idea'>, 'a').map((i) => i.id), ['y']);
+    assert.deepEqual(doubleBooked(both, { ...idea, date: '2027-03-12', time: '22:00' } as Item<'idea'>, 'a'), []);
+  });
+  it("doesn't count someone who hasn't landed yet", () => {
+    const t = item('travel', 't', { person: 'a', direction: 'arrive', date: '2027-03-01', time: '18:30', text: 'x' });
+    const one = [...base, idea, vote('a', 'want')];
+    assert.equal(bestDays(toTrip(one), idea, '2027-03-01')[0].date, '2027-03-01');
+    assert.equal(bestDays(toTrip([...one, t]), idea, '2027-03-01')[0].date, '2027-03-02');
+  });
+  it('says who has not set days, not that they would miss it', () => {
+    const f = bestDays(toTrip([...base, item('person', 'd', { name: 'D', line: 4 }), idea, vote('a', 'want'), vote('d', 'want')]), idea, '2027-03-01')[0];
+    assert.deepEqual([f.unknown, f.missing], [['d'], []]);
+  });
+  it('drops a booking and old answers when a plan moves', () => {
+    const on = { ...idea, date: '2027-03-06', time: '19:00', bookedBy: 'a' } as Item<'idea'>;
+    assert.equal(move(on, '2027-03-06', '19:00').unbook, false);
+    assert.deepEqual(move(on, '2027-03-07', '19:00').change, { date: '2027-03-07', time: '19:00', bookedBy: null, bookingNote: null, needsBooking: true });
+    const r = item('rsvp', 'x.c', { idea: 'x', person: 'c', value: 'going', date: '2027-03-06' });
+    assert.deepEqual(going(toTrip([...base, on, r]), on).going, ['c']);
+    assert.deepEqual(going(toTrip([...base, on, r]), { ...on, date: '2027-03-07' } as Item<'idea'>).going, []);
+  });
   it('avoids a clash in the same part of the day and never suggests the past', () => {
     const other = item('idea', 'y', { title: 'Y', category: 'food', date: '2027-03-12', time: '19:00' });
-    const all = [...base, idea, other, vote('a', 'want'), vote('b', 'want'), vote('c', 'want')];
+    const all = [...base, idea, other, vote('a', 'want'), vote('b', 'want'), vote('c', 'want'), vote('a', 'want', 'y')];
     assert.notEqual(bestDays(toTrip(all), idea, '2027-01-01')[0].date, '2027-03-12');
     assert.ok(bestDays(toTrip(all), idea, '2027-03-15').every((f) => f.date >= '2027-03-15'));
   });
@@ -64,7 +102,7 @@ describe('ideas', () => {
   it('works out who is going, and lets an RSVP override', () => {
     const on = { ...idea, date: '2027-03-06' } as Item<'idea'>;
     const all = [...base, on, vote('a', 'want'), vote('b', 'want')];
-    assert.deepEqual(going(toTrip(all), on), { going: ['a', 'b'], unsure: ['c'], out: [] });
+    assert.deepEqual(going(toTrip(all), on), { going: ['a', 'b'], unsure: [], out: ['c'] });
     const r = item('rsvp', 'x.a', { idea: 'x', person: 'a', value: 'out' });
     assert.deepEqual(going(toTrip([...all, r]), on).going, ['b']);
   });
@@ -80,6 +118,10 @@ describe('money', () => {
       const net = balances(toTrip([...people, pay(`e${yen}`, yen, 'a', ['a', 'b', 'c'])]));
       assert.equal([...net.values()].reduce((x, y) => x + y, 0), 0);
     }
+  });
+  it('takes exact amounts', () => {
+    const e = item('expense', 'e', { title: 'x', yen: 1000, paidBy: 'a', split: ['a', 'b'], amounts: { a: 300, b: 700 } });
+    assert.deepEqual([...balances(toTrip([...people, e]))], [['a', 700], ['b', -700], ['c', 0]]);
   });
   it('settles everyone up', () => {
     const list = [...people, pay('e1', 9000, 'a', ['a', 'b', 'c']), pay('e2', 3000, 'b', ['a', 'b', 'c'])];
@@ -98,6 +140,12 @@ describe('to-dos and nudges', () => {
     assert.ok(nudges(toTrip(all), 'b', '2027-02-01').some((n) => n.key === 'todo'));
     assert.ok(!nudges(toTrip(all), 'a', '2027-02-01').some((n) => n.key === 'todo'));
   });
+  it('chases whoever said they would book, or everyone if nobody did', () => {
+    const i = item('idea', 'k', { title: 'K', category: 'food', needsBooking: true, date: '2027-03-06' });
+    const has = (extra: object, who: string, day: string) => nudges(toTrip([...base, { ...i, ...extra } as Item]), who, day).some((n) => n.key === 'book-k');
+    assert.deepEqual([has({}, 'a', '2027-03-01'), has({}, 'b', '2027-03-01'), has({}, 'a', '2027-02-01')], [true, true, false]);
+    assert.deepEqual([has({ booker: 'b' }, 'a', '2027-03-01'), has({ booker: 'b' }, 'b', '2027-03-01')], [false, true]);
+  });
   it('asks for days first', () => {
     assert.equal(nudges(toTrip(people), 'a', '2027-02-01')[0].key, 'days');
   });
@@ -111,6 +159,9 @@ describe('calendar feed', () => {
     assert.match(ics, /SUMMARY:Den\\, Jingumae\\; 予約/);
     assert.ok(ics.split('\r\n').every((l) => Buffer.byteLength(l) <= 75));
     assert.ok(ics.endsWith('END:VCALENDAR\r\n'));
+  });
+  it('repeats multi-day events', () => {
+    assert.match(toIcs(toTrip([...base, { ...idea, until: '2027-03-12' } as Item])), /RRULE:FREQ=DAILY;COUNT=5\r\n/);
   });
   it('drops plans that person said no to', () => {
     const no = item('rsvp', 'x.a', { idea: 'x', person: 'a', value: 'out' });

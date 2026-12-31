@@ -17,6 +17,10 @@ export function passcode(): string {
   if (!import.meta.env.DEV && code.length < MIN_PASSCODE) {
     throw new SetupError(`TRIP_PASSCODE is too short to protect a public site. Use at least ${MIN_PASSCODE} characters, then redeploy.`);
   }
+  // It travels in an HTTP header, which can't carry anything else.
+  if (!/^[\x20-\x7e]+$/.test(code)) {
+    throw new SetupError('TRIP_PASSCODE can only use plain English letters, numbers and symbols. Change it, then redeploy.');
+  }
   return code;
 }
 
@@ -29,9 +33,13 @@ export function getStore(): Store {
   const url = getSecret('KV_REST_API_URL') ?? getSecret('UPSTASH_REDIS_REST_URL');
   const token = getSecret('KV_REST_API_TOKEN') ?? getSecret('UPSTASH_REDIS_REST_TOKEN');
   if (url && token) {
+    const where = getSecret('VERCEL_ENV') ?? (import.meta.env.DEV ? 'local' : null);
+    if (!where) {
+      throw new SetupError('VERCEL_ENV is missing, so previews could overwrite the real trip. In Vercel → Settings → Environment Variables, turn on "Automatically expose System Environment Variables", then redeploy.');
+    }
     // Preview deployments share the database with production, so they get
     // their own keys. Otherwise trying out a branch would edit the real trip.
-    store = redisStore(url, token, `islanddao-japan-2027:${getSecret('VERCEL_ENV') ?? 'local'}`);
+    store = redisStore(url, token, `islanddao-japan-2027:${where}`);
   } else if (import.meta.env.DEV) {
     store = fileStore('.data/trip.json');
   } else {

@@ -1,5 +1,7 @@
 /** Reading and changing items. The only code that writes to the store. */
 import { isKind, isValidId, pairedId, SCHEMAS, type Item, type Kind } from '../lib/schema.ts';
+import { long } from '../lib/dates.ts';
+import { mergeDays, type DayChange } from '../lib/trip.ts';
 import type { LogEntry, Store } from './store.ts';
 
 export class Refused extends Error {
@@ -12,10 +14,30 @@ export class Refused extends Error {
 
 const MAX_ITEMS = 5000;
 
+/** Drops broken characters and control codes, which can crash a page later. */
+function clean(v: unknown): unknown {
+  // eslint-disable-next-line no-control-regex
+  if (typeof v === 'string') return v.toWellFormed().replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '');
+  if (Array.isArray(v)) return v.map(clean);
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clean(x)]));
+  return v;
+}
+
 /** What a person sees in the activity list. */
 function label(i: Record<string, any>): string {
   const s = i.title ?? i.name ?? i.text ?? i.value ?? '';
-  return String(s).slice(0, 80);
+  // By character, not code unit: half an emoji is unreadable to the database.
+  return [...String(s)].slice(0, 80).join('');
+}
+
+/** The part of a change worth telling people about. */
+function detail(kind: Kind, cur: Record<string, any>, next: Record<string, any>): string | undefined {
+  if (kind !== 'idea') return undefined;
+  if (cur.date !== next.date || cur.time !== next.time) {
+    return next.date ? `now ${long(next.date)}${next.time ? ` ${next.time}` : ''}` : 'taken off the calendar';
+  }
+  if (cur.bookedBy !== next.bookedBy) return next.bookedBy ? 'booked' : 'no longer booked';
+  return undefined;
 }
 
 /** The other items this one can't exist without. */
@@ -25,10 +47,11 @@ function needs(kind: Kind, d: Record<string, any>, id: string): string[] {
   if (d.todo) out.push(`todo:${d.todo}`);
   if (kind === 'days') out.push(`person:${id}`);
   const people = [
-    d.person, d.paidBy, d.bookedBy,
+    d.person, d.paidBy, d.bookedBy, d.booker,
     kind === 'todo' && d.who !== 'each' ? d.who : null,
     ...(d.split ?? []),
     ...(d.people ?? []),
+    ...Object.keys(d.amounts ?? {}),
   ];
   for (const p of people) if (p) out.push(`person:${p}`);
   return out;
@@ -42,7 +65,7 @@ export async function save(
   store: Store,
   kindIn: string,
   id: string,
-  change: Record<string, unknown>,
+  changeIn: Record<string, unknown>,
   by: string | undefined,
   restore = false
 ): Promise<Item> {
@@ -50,6 +73,7 @@ export async function save(
   const kind: Kind = kindIn;
   if (!isValidId(kind, id)) throw new Refused(400, `"${id}" is not a valid ${kind} id.`);
 
+  const change = clean(changeIn) as Record<string, unknown>;
   const schema = SCHEMAS[kind];
   const shape = 'shape' in schema ? schema.shape : schema.innerType().shape;
   const unknown = Object.keys(change).filter((k) => !Object.hasOwn(shape, k));
@@ -67,14 +91,16 @@ export async function save(
     // deleted stays deleted until someone restores it on purpose.
     const toggles = kind === 'vote' || kind === 'rsvp' || kind === 'tick' || kind === 'days';
     if (cur?.deletedAt && !restore && !toggles) {
-      throw new Refused(410, 'Someone deleted this. Restore it from the activity list first.');
+      throw new Refused(410, 'Someone deleted this. Restore it from Info → Deleted first.');
     }
     if (!cur && restore) throw new Refused(404, 'Nothing to restore.');
     if (!cur && all.size >= MAX_ITEMS) throw new Refused(400, 'The trip is full.');
 
     const data: Record<string, unknown> = {};
     for (const k of Object.keys(shape)) {
-      const v = Object.hasOwn(change, k) ? change[k] : cur?.[k];
+      let v = Object.hasOwn(change, k) ? change[k] : cur?.[k];
+      // Days merge one by one, so two devices can't wipe each other's.
+      if (kind === 'days' && k === 'days' && v && typeof v === 'object') v = mergeDays(cur?.days, v as DayChange);
       // null clears a field.
       if (v !== undefined && v !== null) data[k] = v;
     }
@@ -91,8 +117,9 @@ export async function save(
     const before = new Set(cur ? needs(kind, cur, id) : []);
     for (const ref of needs(kind, valid, id)) {
       const target = all.get(ref);
-      // An old expense may name someone since removed; only new links are checked.
-      if (before.has(ref) && target) continue;
+      // Money still has to be settled with someone who's left, and old items
+      // may name them. Only other new links need the person to be on the trip.
+      if (target && (before.has(ref) || kind === 'expense')) continue;
       if (!target || JSON.parse(target).deletedAt) throw new Refused(400, `${ref.replace(':', ' ')} doesn't exist.`);
     }
 
@@ -106,6 +133,7 @@ export async function save(
     };
     const entry: LogEntry = {
       at: now, by, kind, id, label: label(next),
+      detail: cur && !restore ? detail(kind, cur, next) : undefined,
       action: restore ? 'restored' : cur && !cur.deletedAt ? 'changed' : 'added',
     };
     if (await store.cas(key, raw, JSON.stringify(next), entry)) return next as unknown as Item;

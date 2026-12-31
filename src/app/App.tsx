@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { Component, useEffect, useState, type ReactNode } from 'react';
 import { todayInJapan } from '../lib/dates.ts';
 import { LINES } from '../lib/schema.ts';
 import { nudges } from '../lib/trip.ts';
-import { api, newId, useTripData, type ApiError } from './client.ts';
+import { api, useTripData, type ApiError } from './client.ts';
 import Days from './Days.tsx';
 import Home from './Home.tsx';
 import Ideas, { IdeaSheet } from './Ideas.tsx';
@@ -10,7 +10,7 @@ import Info, { PersonFields } from './Info.tsx';
 import Money from './Money.tsx';
 import Plan from './Plan.tsx';
 import Todos from './Todos.tsx';
-import { Badge, Field, TripContext, useTrip, type View } from './ui.tsx';
+import { Badge, Field, Message, SaveForm, TripContext, useFormId, useTrip, type View } from './ui.tsx';
 
 const VIEWS: { key: View; label: string; page: () => React.ReactNode }[] = [
   { key: 'home', label: 'Home', page: Home },
@@ -21,15 +21,31 @@ const VIEWS: { key: View; label: string; page: () => React.ReactNode }[] = [
   { key: 'money', label: 'Money', page: Money },
   { key: 'info', label: 'Info', page: Info },
 ];
-/** #ideas, or #ideas/some-id with an idea open, so both can be linked to. */
+/**
+ * #ideas, or #ideas/some-id with an idea open, so both can be linked to.
+ * #vote is Ideas showing only what you haven't voted on.
+ */
 const parse = (): { view: View; idea: string | null } => {
   const [v, idea] = location.hash.slice(1).split('/');
+  if (v === 'vote') return { view: 'ideas', idea: null };
   return { view: VIEWS.find((x) => x.key === v)?.key ?? 'home', idea: idea || null };
 };
 
+/** One page that can't be drawn shouldn't take the rest of the site with it. */
+class Safe extends Component<{ children: ReactNode }, { broke: boolean }> {
+  state = { broke: false };
+  static getDerivedStateFromError() {
+    return { broke: true };
+  }
+  render() {
+    return this.state.broke ? <p className="empty">This page hit a problem. The rest of the trip still works, and nothing was lost.</p> : this.props.children;
+  }
+}
+
 export default function App() {
   const data = useTripData();
-  const { phase, trip, me, toast, setToast } = data;
+  const { phase, trip, me } = data;
+  const [sheets, setSheets] = useState(0);
   const [where, setWhere] = useState<{ view: View; idea: string | null }>({ view: 'home', idea: null });
   const [today, setToday] = useState(() => todayInJapan());
 
@@ -38,12 +54,19 @@ export default function App() {
     read();
     addEventListener('hashchange', read);
     const clock = setInterval(() => setToday(todayInJapan()), 60_000);
-    if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('/sw.js').catch(() => {});
+    if ('serviceWorker' in navigator && import.meta.env.PROD) {
+      // Hand over what this page loaded, so it opens offline from the first
+      // visit and not just the second.
+      navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then((r) => {
+        const files = performance.getEntriesByType('resource').map((x) => new URL(x.name)).filter((u) => u.origin === location.origin && u.pathname.startsWith('/_astro/')).map((u) => u.pathname);
+        r.active?.postMessage({ files });
+      }).catch(() => {});
+    }
     return () => (removeEventListener('hashchange', read), clearInterval(clock));
   }, []);
 
   if (phase === 'loading') return <p className="center quiet">Loading the trip…</p>;
-  if (phase === 'locked') return <Join onIn={data.refresh} />;
+  if (phase === 'locked') return <Join onIn={data.signedIn} />;
   if (phase === 'broken') {
     return (
       <main className="gate"><div className="gate-card">
@@ -55,15 +78,15 @@ export default function App() {
   }
 
   const known = trip.person.some((p) => p.id === me);
-  const go = (view: View) => {
-    location.hash = view;
+  const go = (to: string) => {
+    location.hash = to;
     scrollTo(0, 0);
   };
   const Page = VIEWS.find((v) => v.key === where.view)!.page;
   const urgent = known ? nudges(trip, me!, today).length : 0;
 
   return (
-    <TripContext.Provider value={{ ...data, today, go, openIdea: (id) => (location.hash = `${where.view}/${id}`) }}>
+    <TripContext.Provider value={{ ...data, today, go, openIdea: (id) => (location.hash = `${where.view}/${id}`), sheets, setSheets }}>
       {!known ? (
         <WhoAreYou />
       ) : (
@@ -77,17 +100,11 @@ export default function App() {
             ))}
           </nav>
           {data.offline && <p className="offline" role="status">You're offline. This is the last copy saved on this device, and changes won't save.</p>}
-          <main key={where.view}><Page /></main>
-          {where.idea && <IdeaSheet key={where.idea} id={where.idea} onClose={() => (location.hash = where.view)} />}
+          <main key={where.view}><Safe><Page /></Safe></main>
+          {where.idea && <Safe key={where.idea}><IdeaSheet id={where.idea} onClose={() => (location.hash = where.view)} /></Safe>}
         </div>
       )}
-      {toast && (
-        <div className={`toast${toast.bad ? ' toast-bad' : ''}`} role={toast.bad ? 'alert' : 'status'}>
-          <span>{toast.text}</span>
-          {toast.undo && <button type="button" onClick={() => { toast.undo!(); setToast(null); }}>Undo</button>}
-          <button type="button" aria-label="Dismiss" onClick={() => setToast(null)}>×</button>
-        </div>
-      )}
+      {sheets === 0 && <Message />}
     </TripContext.Provider>
   );
 }
@@ -123,14 +140,22 @@ function Join({ onIn }: { onIn: () => Promise<void> }) {
 }
 
 function WhoAreYou() {
-  const { trip, setMe, put } = useTrip();
+  const { trip, items, me, setMe, put, restore } = useTrip();
+  const removed = items.find((i) => i.kind === 'person' && i.id === me && i.deletedAt);
   const free = LINES.findIndex((_, i) => !trip.person.some((p) => p.line === i));
   const [line, setLine] = useState(Math.max(0, free));
   const [fresh, setFresh] = useState(trip.person.length === 0);
+  const formId = useFormId();
   return (
     <main className="gate">
       <div className="gate-card">
         <h1>Who are you?</h1>
+        {removed && (
+          <p className="quiet">
+            {(removed as { name: string }).name} was taken off the trip.{' '}
+            <button type="button" className="linkish" onClick={() => restore('person', removed.id)}>Put me back</button>
+          </p>
+        )}
         {trip.person.length > 0 && (
           <ul className="pick">
             {trip.person.map((p) => <li key={p.id}><button type="button" onClick={() => setMe(p.id)}><Badge id={p.id} big />{p.name}</button></li>)}
@@ -139,19 +164,19 @@ function WhoAreYou() {
         {!fresh ? (
           <button type="button" className="btn" onClick={() => setFresh(true)}>I'm new here</button>
         ) : (
-          <form
-            className="form"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const f = new FormData(e.currentTarget);
+          <SaveForm
+            onSave={async (form) => {
+              const f = new FormData(form);
               const name = String(f.get('name')).trim();
-              const id = newId(name);
-              if (await put('person', id, { name, line, needs: String(f.get('needs')).trim() || null })) setMe(id);
+              const id = formId(name);
+              const ok = await put('person', id, { name, line, needs: String(f.get('needs')).trim() || null }, id);
+              if (ok) setMe(id);
+              return ok;
             }}
           >
             <PersonFields line={line} setLine={setLine} />
             <button className="btn btn-go">Join the trip</button>
-          </form>
+          </SaveForm>
         )}
       </div>
     </main>

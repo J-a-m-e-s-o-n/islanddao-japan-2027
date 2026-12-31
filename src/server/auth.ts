@@ -11,7 +11,7 @@ import { getStore, passcode, SetupError } from './config.ts';
 
 const COOKIE = 'trip';
 const WINDOW = 600;
-const MAX_FAILS = 10;
+const MAX_TRIES = 20;
 
 export const json = (body: unknown, status = 200, headers: Record<string, string> = {}): Response =>
   new Response(JSON.stringify(body), {
@@ -39,19 +39,26 @@ export const feedToken = (): string => tokenFor('calendar-v1');
 export const isFeedToken = (t: string): boolean => same(t, feedToken());
 
 /** Checks a typed or sent passcode, slowing down anyone who keeps guessing. */
-async function checkCode(ctx: APIContext, attempt: string): Promise<Response | null> {
-  const key = `join:${ctx.clientAddress}`;
+async function checkCode(ctx: APIContext, attempt: string, via: 'join' | 'agent'): Promise<Response | null> {
+  const code = passcode();
+  // Counted apart, so somebody's agent with an old passcode can't lock
+  // everyone on the same wifi out of the site.
+  const key = `${via}:${ctx.clientAddress}`;
   const store = getStore();
-  if ((await store.hits(key)) >= MAX_FAILS) {
+  // Count first, then look: otherwise a burst of guesses all get in before the
+  // first one is counted. Right answers are taken off again.
+  if ((await store.hit(key, WINDOW)) > MAX_TRIES) {
     return json({ error: 'Too many wrong passcodes. Try again in ten minutes.' }, 429);
   }
-  if (same(attempt.trim(), passcode())) return null;
-  await store.hit(key, WINDOW);
+  if (same(attempt.trim(), code)) {
+    await store.unhit(key);
+    return null;
+  }
   return json({ error: "That's not the passcode." }, 401);
 }
 
 export async function join(ctx: APIContext, attempt: string): Promise<Response> {
-  const refused = await checkCode(ctx, attempt);
+  const refused = await checkCode(ctx, attempt, 'join');
   if (refused) return refused;
   ctx.cookies.set(COOKIE, tokenFor('session-v1'), {
     httpOnly: true,
@@ -71,7 +78,7 @@ export const leave = (ctx: APIContext): Response => {
 /** Null when allowed in, otherwise the response to send. */
 export async function gate(ctx: APIContext): Promise<Response | null> {
   const bearer = /^Bearer (.+)$/i.exec(ctx.request.headers.get('authorization') ?? '')?.[1];
-  if (bearer) return checkCode(ctx, bearer);
+  if (bearer) return checkCode(ctx, bearer, 'agent');
   const cookie = ctx.cookies.get(COOKIE)?.value;
   if (!cookie || !same(cookie, tokenFor('session-v1'))) {
     return json({ error: 'Enter the group passcode first.' }, 401);
@@ -92,6 +99,6 @@ export const route =
     } catch (e) {
       if (e instanceof SetupError) return json({ error: e.message, setup: true }, 503);
       console.error('[trip]', e);
-      return json({ error: 'Something went wrong on the server. Nothing was saved.' }, 500);
+      return json({ error: 'Something went wrong on the server. Check whether your change is there before trying again.' }, 500);
     }
   };

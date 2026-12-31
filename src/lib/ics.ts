@@ -1,6 +1,7 @@
 /** The calendar feed people subscribe to from Google or Apple Calendar. */
-import { addDays } from './dates.ts';
+import { addDays, daysBetween } from './dates.ts';
 import { going, type Trip } from './trip.ts';
+
 
 const esc = (s: string) =>
   s.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1');
@@ -56,7 +57,9 @@ export function toIcs(trip: Trip, person?: string): string {
       i.notes ?? '',
       i.link ?? '',
     ].filter(Boolean).join('\n');
+    const span = i.until ? daysBetween(i.date, i.until) + 1 : 1;
     event(`idea-${i.id}`, i.updatedAt, when(i.date, i.time, 2), i.title, [
+      ...(span > 1 ? [`RRULE:FREQ=DAILY;COUNT=${span}`] : []),
       ...(i.area ? [`LOCATION:${esc(i.area)}`] : []),
       ...(about ? [`DESCRIPTION:${esc(about)}`] : []),
     ]);

@@ -9,18 +9,17 @@
 import { z } from 'astro/zod';
 
 /** Dates are plain YYYY-MM-DD strings, always meaning the day in Japan. */
-const date = z
+const realDay = z
   .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, 'use YYYY-MM-DD')
+  .regex(/^20\d{2}-\d{2}-\d{2}$/, 'use YYYY-MM-DD')
   .refine((s) => {
     const d = new Date(`${s}T00:00:00Z`);
     return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
-  }, 'not a real date')
+  }, 'not a real date');
+const date = realDay
   .refine((s) => s >= '2027-01-01' && s <= '2027-12-31', 'must be in 2027');
 /** For to-do and booking deadlines, which can fall before the trip year. */
-const deadline = z
-  .string()
-  .regex(/^20\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, 'use YYYY-MM-DD');
+const deadline = realDay;
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'use 24h HH:MM');
 const id = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/, 'not a valid id');
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -92,7 +91,8 @@ const stay = z
   })
   .refine((s) => s.to > s.from, { message: 'checkout must be after check-in', path: ['to'] });
 
-const idea = z.object({
+const idea = z
+  .object({
   title: text(120),
   category: z.enum(keys(CATEGORIES)),
   area: text(80).optional(),
@@ -106,31 +106,49 @@ const idea = z.object({
   /** Needs booking, and by when if anyone knows. */
   needsBooking: z.boolean().optional(),
   bookBy: deadline.optional(),
-  /** A date puts it on the calendar. */
+  /** A date puts it on the calendar; `until` keeps it there every day to then. */
   date: date.optional(),
+  until: date.optional(),
   time: time.optional(),
+  /** Who said they'd do the booking. */
+  booker: id.optional(),
   /** Who booked it. Set = it's a real reservation. */
   bookedBy: id.optional(),
   bookingNote: text(300).optional(),
-});
+})
+  .refine((i) => !i.until || (!!i.date && i.until >= i.date), { message: 'must be on or after the start date', path: ['until'] });
 
 /** id = `<idea>.<person>` */
 const vote = z.object({ idea: id, person: id, value: z.enum(['want', 'maybe', 'pass']) });
-/** id = `<idea>.<person>` — overrides the vote once something has a date. */
-const rsvp = z.object({ idea: id, person: id, value: z.enum(['going', 'out']) });
+/**
+ * id = `<idea>.<person>`. Overrides the vote once something has a date. `date`
+ * is the day they were answering about: if the plan moves, the answer lapses.
+ */
+const rsvp = z.object({ idea: id, person: id, value: z.enum(['going', 'out']), date: date.optional() });
 const comment = z.object({ idea: id, person: id, text: text(500) });
 
-const expense = z.object({
+const expense = z
+  .object({
   title: text(120),
   /** Whole yen. */
   yen: z.number().int().min(1).max(10_000_000),
   paidBy: id,
-  /** Split equally between these people. */
+  /** Who it was for. Shared equally, unless `amounts` says otherwise. */
   split: z.array(id).min(1).max(20),
+  /** Exact yen per person, adding up to the total. */
+  amounts: z.record(id, z.number().int().min(0)).optional(),
   date: date.optional(),
   /** True for one person paying another back, not a purchase. */
   settle: z.boolean().optional(),
-});
+})
+  .refine(
+    (e) =>
+      !e.amounts ||
+      (Object.keys(e.amounts).length === new Set(e.split).size &&
+        e.split.every((p) => Object.hasOwn(e.amounts!, p)) &&
+        Object.values(e.amounts).reduce((a, b) => a + b, 0) === e.yen),
+    { message: 'must cover the same people as the split and add up to the total', path: ['amounts'] }
+  );
 
 const todo = z.object({
   title: text(200),

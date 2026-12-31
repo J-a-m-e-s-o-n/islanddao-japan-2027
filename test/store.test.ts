@@ -94,15 +94,48 @@ for (const [name, make] of stores) {
       await save(s, 'expense', 'e', { title: 'Taxi', yen: 1000, paidBy: 'sam', split: ['sam', 'kai'] }, 'sam');
       await remove(s, 'person', 'kai', 'sam');
       await save(s, 'expense', 'e', { yen: 1200 }, 'sam');
+      await save(s, 'expense', 'back', { title: 'Paid back', yen: 600, paidBy: 'kai', split: ['sam'], settle: true }, 'sam');
       await assert.rejects(erase(s, 'person', 'kai'), refuses(400, /not erased/));
+    });
+
+    it('checks exact amounts add up, and logs what moved', async () => {
+      const s = await seeded();
+      const e = { title: 'Izakaya', yen: 1000, paidBy: 'sam', split: ['sam', 'kai'] };
+      await save(s, 'expense', 'e', { ...e, amounts: { sam: 400, kai: 600 } }, 'sam');
+      await assert.rejects(save(s, 'expense', 'e', { yen: 1200 }, 'sam'), refuses(400, /add up/));
+      await assert.rejects(save(s, 'expense', 'f', { ...e, amounts: { sam: 1000 } }, 'sam'), refuses(400, /add up/));
+      await save(s, 'idea', 'ramen', { date: '2027-03-16', time: '20:30' }, 'kai');
+      assert.equal((await s.log(1))[0].detail, 'now Tue 16 Mar 20:30');
     });
 
     it('counts attempts', async () => {
       const s = await make!();
-      assert.equal(await s.hits('a'), 0);
-      await s.hit('a', 60);
+      await s.unhit('a');
+      assert.equal(await s.hit('a', 60), 1);
       assert.equal(await s.hit('a', 60), 2);
-      assert.equal(await s.hits('a'), 2);
+      await s.unhit('a');
+      assert.equal(await s.hit('a', 60), 2);
+    });
+
+    it('merges days set from two places at once', async () => {
+      const s = await seeded();
+      await Promise.all([
+        save(s, 'days', 'sam', { days: { '2027-03-01': 'in', '2027-03-02': 'in' } }, 'sam'),
+        save(s, 'days', 'sam', { days: { '2027-03-10': 'maybe' } }, 'sam'),
+      ]);
+      const i = (await save(s, 'days', 'sam', { days: { '2027-03-02': null, '2027-03-03': 'out' } }, 'sam')) as any;
+      assert.deepEqual(i.days, { '2027-03-01': 'in', '2027-03-10': 'maybe', '2027-03-03': 'out' });
+    });
+
+    it('cleans up broken text, and can always erase it', async () => {
+      const s = await seeded();
+      const text = `Secret 1234 ${'🍜'.repeat(60)}\ud83c\u0007`;
+      const c = (await save(s, 'comment', 'c', { idea: 'ramen', person: 'sam', text }, 'sam')) as any;
+      assert.ok(c.text.isWellFormed() && !c.text.includes('\u0007'));
+      await remove(s, 'comment', 'c', 'sam');
+      await erase(s, 'comment', 'c');
+      assert.ok(!JSON.stringify(await s.log(100)).includes('Secret'));
+      await assert.rejects(save(s, 'todo', 't', { title: 'x', due: '2027-02-30' }, 'sam'), refuses(400, /real date/));
     });
   });
 }
@@ -111,4 +144,13 @@ it('file store refuses to treat a damaged file as an empty trip', async () => {
   const path = join(await mkdtemp(join(tmpdir(), 'trip-')), 'trip.json');
   await writeFile(path, '{"rev": 3, "items": {');
   await assert.rejects(save(fileStore(path), 'person', 'sam', { name: 'S', line: 0 }, 'sam'));
+});
+
+it('never reads a cut-off database reply as an empty trip', async () => {
+  const { createServer } = await import('node:http');
+  const server = createServer((_, r) => r.end('{"result":["idea:x","{'));
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const s = redisStore(`http://127.0.0.1:${(server.address() as { port: number }).port}`, 't', 'p');
+  await assert.rejects(s.all(), /incomplete reply/);
+  server.close();
 });

@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { long } from '../lib/dates.ts';
 import { LINES, type Item, type Kind } from '../lib/schema.ts';
-import { newId, type Change } from './client.ts';
-import { Badge, Badges, Field, Linked, PersonSelect, read, Sheet, usePeople, useTrip } from './ui.tsx';
+import { changed, type Change } from './client.ts';
+import { Badge, Badges, Field, Linked, PersonSelect, read, SaveForm, Sheet, useFormId, usePeople, useTrip } from './ui.tsx';
 
 type Editing = { kind: 'travel' | 'stay' | 'note' | 'person'; id?: string } | null;
 
@@ -29,7 +29,7 @@ export default function Info() {
           <h2>Getting here and away</h2>
           <ul className="plain">
             {trip.travel.slice().sort((a, b) => (a.date + (a.time ?? '')).localeCompare(b.date + (b.time ?? ''))).map((t) => (
-              <li key={t.id} className="line-item"><Badge id={t.person} /><span><b>{name(t.person)} {t.direction === 'arrive' ? 'arrives' : 'leaves'} {long(t.date)} {t.time}</b><small>{t.text}</small></span><button type="button" className="linkish" onClick={() => setEditing({ kind: 'travel', id: t.id })}>Edit</button></li>
+              <li key={t.id} className="line-item"><Badge id={t.person} /><span><b>{name(t.person)} {t.direction === 'arrive' ? 'arrives' : 'leaves'} {long(t.date)} {t.time}</b><small>{t.text}</small></span><button type="button" className="linkish" aria-label={`Edit ${name(t.person)}'s travel`} onClick={() => setEditing({ kind: 'travel', id: t.id })}>Edit</button></li>
             ))}
           </ul>
           {trip.travel.length === 0 && <p className="quiet">No flights or trains yet. Adding yours helps people plan the first and last days.</p>}
@@ -42,7 +42,7 @@ export default function Info() {
             {trip.stay.slice().sort((a, b) => a.from.localeCompare(b.from)).map((s) => (
               <li key={s.id} className="line-item">
                 <span><b>{s.link ? <a href={s.link} target="_blank" rel="noopener noreferrer">{s.name}</a> : s.name}</b><small>{[s.area, `${long(s.from)} to ${long(s.to)}`].filter(Boolean).join(' · ')}</small>{s.notes && <small><Linked text={s.notes} /></small>}{s.people && <Badges ids={s.people} />}</span>
-                <button type="button" className="linkish" onClick={() => setEditing({ kind: 'stay', id: s.id })}>Edit</button>
+                <button type="button" className="linkish" aria-label={`Edit ${s.name}`} onClick={() => setEditing({ kind: 'stay', id: s.id })}>Edit</button>
               </li>
             ))}
           </ul>
@@ -54,7 +54,7 @@ export default function Info() {
           <h2>People</h2>
           <ul className="plain">
             {trip.person.map((p) => (
-              <li key={p.id} className="line-item"><Badge id={p.id} /><span><b>{p.name}{p.id === me && ' (you)'}</b><small>{p.needs ?? 'No allergies or diet noted'}</small></span><button type="button" className="linkish" onClick={() => setEditing({ kind: 'person', id: p.id })}>Edit</button></li>
+              <li key={p.id} className="line-item"><Badge id={p.id} /><span><b>{p.name}{p.id === me && ' (you)'}</b><small>{p.needs ?? 'No allergies or diet noted'}</small></span><button type="button" className="linkish" aria-label={`Edit ${p.name}`} onClick={() => setEditing({ kind: 'person', id: p.id })}>Edit</button></li>
             ))}
           </ul>
           <button type="button" className="btn btn-quiet" onClick={() => setMe(null)}>I'm someone else</button>
@@ -64,7 +64,7 @@ export default function Info() {
           <h2>Notes</h2>
           <ul className="plain">
             {trip.note.map((n) => (
-              <li key={n.id} className="line-item"><span><b>{n.link ? <a href={n.link} target="_blank" rel="noopener noreferrer">{n.title}</a> : n.title}</b>{n.text && <small className="pre"><Linked text={n.text} /></small>}</span><button type="button" className="linkish" onClick={() => setEditing({ kind: 'note', id: n.id })}>Edit</button></li>
+              <li key={n.id} className="line-item"><span><b>{n.link ? <a href={n.link} target="_blank" rel="noopener noreferrer">{n.title}</a> : n.title}</b>{n.text && <small className="pre"><Linked text={n.text} /></small>}</span><button type="button" className="linkish" aria-label={`Edit ${n.title}`} onClick={() => setEditing({ kind: 'note', id: n.id })}>Edit</button></li>
             ))}
           </ul>
           {trip.note.length === 0 && <p className="quiet">For anything everyone keeps asking about: the group chat, wifi, meeting points.</p>}
@@ -98,6 +98,7 @@ export default function Info() {
         </section>
       </div>
 
+      <Deleted />
       <section className="panel">
         <h2>Activity</h2>
         <Activity limit={60} />
@@ -109,25 +110,29 @@ export default function Info() {
 
 function Editor({ kind, id, onDone, put, del }: NonNullable<Editing> & { onDone: () => void } & Pick<ReturnType<typeof useTrip>, 'put' | 'del'>) {
   const { trip, me, setToast } = useTrip();
-  const cur = (trip[kind] as Item[]).find((i) => i.id === id) as any;
+  // As it was when the form opened, whatever friends do to it meanwhile.
+  const [cur] = useState(() => (trip[kind] as Item[]).find((i) => i.id === id) as any);
+  const formId = useFormId(id);
   const [line, setLine] = useState<number>(cur?.line ?? 0);
   const title = { travel: 'Travel', stay: 'Place to stay', note: 'Note', person: 'Person' }[kind];
   const fields = { travel: ['person', 'direction', 'date', 'time', 'text'], stay: ['name', 'area', 'from', 'to', 'link', 'notes'], note: ['title', 'text', 'link'], person: ['name', 'needs'] }[kind];
 
   return (
     <Sheet title={cur ? `Edit ${title.toLowerCase()}` : `Add ${title.toLowerCase()}`} onClose={onDone}>
-      <form
-        className="form"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const v: Record<string, any> = read(e.currentTarget, fields);
+      <SaveForm
+        onSave={async (form) => {
+          const v: Record<string, any> = read(form, fields);
           if (kind === 'stay') {
-            if (v.to <= v.from) return setToast({ bad: true, text: 'Checkout has to be after check-in.' });
-            v.people = new FormData(e.currentTarget).getAll('people').map(String);
+            if (v.to <= v.from) {
+              setToast({ bad: true, text: 'Checkout has to be after check-in.' });
+              return false;
+            }
+            v.people = new FormData(form).getAll('people').map(String);
           }
           if (kind === 'person') v.line = line;
-          onDone();
-          await put(kind, id ?? newId(v.name ?? v.title ?? v.text), v as Change<typeof kind>);
+          const ok = await put(kind, formId(v.name ?? v.title ?? v.text), changed(cur, v) as Change<typeof kind>);
+          if (ok) onDone();
+          return ok;
         }}
       >
         {kind === 'travel' && (
@@ -168,7 +173,7 @@ function Editor({ kind, id, onDone, put, del }: NonNullable<Editing> & { onDone:
           <button className="btn btn-go">Save</button>
           {cur && !(kind === 'person' && id === me) && <button type="button" className="btn btn-danger" onClick={() => { onDone(); void del(kind, id!, cur.name ?? cur.title ?? 'it'); }}>{kind === 'person' ? 'Remove from trip' : 'Delete'}</button>}
         </div>
-      </form>
+      </SaveForm>
     </Sheet>
   );
 }
@@ -195,9 +200,47 @@ const NOUN: Record<Kind, string> = {
   comment: 'comment', expense: 'expense', todo: 'to-do', tick: 'to-do tick', note: 'note',
 };
 
-/** What changed and who did it; `brief` skips votes and ticks. Deleted things can be brought back from here. */
+/** Everything that can still be brought back, however long ago it went. */
+function Deleted() {
+  const { items, restore, erase } = useTrip();
+  const gone = items
+    .filter((i) => i.deletedAt && !MINOR.includes(i.kind) && i.kind !== 'days')
+    .sort((a, b) => b.deletedAt!.localeCompare(a.deletedAt!)) as any[];
+  if (gone.length === 0) return null;
+  return (
+    <section className="panel">
+      <h2>Deleted</h2>
+      <ul className="plain">
+        {gone.map((i) => {
+          const label = String(i.title ?? i.name ?? i.text);
+          return (
+            <li key={`${i.kind}${i.id}`} className="line-item">
+              <span><b>{label}</b><small>{NOUN[i.kind as Kind]}, deleted {ago(i.deletedAt)}</small></span>
+              <span className="btns">
+                <button type="button" className="linkish" aria-label={`Restore ${label}`} onClick={() => restore(i.kind, i.id)}>Restore</button>
+                {i.kind !== 'person' && <button type="button" className="linkish" aria-label={`Erase ${label}`} onClick={() => confirm(`Erase “${label}” for good? It can't be brought back.`) && erase(i.kind, i.id)}>Erase</button>}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/** What changed and who did it; `brief` skips votes and ticks. */
 export function Activity({ limit, brief }: { limit: number; brief?: boolean }) {
-  const { log, items, restore, erase, trip } = useTrip();
+  const { log, items, me, trip } = useTrip();
+  // When this device last looked, so what's new since can be marked.
+  const [seen] = useState(() => {
+    try {
+      const last = localStorage.getItem('islanddao-trip-seen') ?? new Date().toISOString();
+      if (brief) localStorage.setItem('islanddao-trip-seen', new Date().toISOString());
+      return last;
+    } catch {
+      return new Date().toISOString();
+    }
+  });
   const { name } = usePeople();
   const titleOf = (kind: Kind, id: string) => {
     const [a] = id.split('.');
@@ -205,16 +248,10 @@ export function Activity({ limit, brief }: { limit: number; brief?: boolean }) {
     return parent?.title as string | undefined;
   };
   if (log.length === 0) return <p className="quiet">Nothing yet.</p>;
-  const latest = new Set<string>();
   const shown = brief ? log.filter((e) => !MINOR.includes(e.kind)) : log;
   return (
     <ul className="log">
       {shown.slice(0, limit).map((e, n) => {
-        const key = `${e.kind}:${e.id}`;
-        const newest = !latest.has(key);
-        latest.add(key);
-        const gone = newest && e.action === 'deleted' && items.find((i) => `${i.kind}:${i.id}` === key && i.deletedAt);
-        const minor = MINOR.includes(e.kind);
         const about = titleOf(e.kind, e.id) ?? 'something since removed';
         const off = e.action === 'deleted';
         const said =
@@ -224,17 +261,12 @@ export function Activity({ limit, brief }: { limit: number; brief?: boolean }) {
           : e.kind === 'tick' ? `${off ? 'unticked' : 'ticked off'} ${about}`
           : e.kind === 'comment' ? `${off ? 'deleted a comment' : 'commented'}: ${e.label}`
           : e.kind === 'person' && e.action === 'added' ? 'joined the trip'
+          : e.detail ? `changed ${e.label}: ${e.detail}`
           : `${e.action} ${NOUN[e.kind]} ${e.label}`;
         return (
           <li key={`${e.at}${n}`}>
             {e.by && trip.person.some((p) => p.id === e.by) ? <Badge id={e.by} /> : <span className="badge">?</span>}
-            <span><b>{e.by ? name(e.by) : 'Someone'}</b> {said}<small>{ago(e.at)}</small></span>
-            {gone && !minor && (
-              <span className="btns">
-                <button type="button" className="linkish" onClick={() => restore(e.kind, e.id)}>Restore</button>
-                {e.kind !== 'person' && <button type="button" className="linkish" onClick={() => confirm('Erase this for good? It cannot be brought back.') && erase(e.kind, e.id)}>Erase</button>}
-              </span>
-            )}
+            <span><b>{e.by ? name(e.by) : 'Someone'}</b> {said}<small>{ago(e.at)}{brief && e.at > seen && e.by !== me && <em className="tag">New</em>}</small></span>
           </li>
         );
       })}

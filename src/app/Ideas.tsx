@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { long, WD } from '../lib/dates.ts';
 import { CATEGORIES, SLOTS, type Category, type Item } from '../lib/schema.ts';
-import { bestDays, going, score, votesFor } from '../lib/trip.ts';
-import { newId, type Change } from './client.ts';
-import { Badge, Badges, Field, Linked, PersonSelect, read, Sheet, useNames, usePeople, useTrip } from './ui.tsx';
+import { bestDays, doubleBooked, going, lastDay, move, score, sortTime, votesFor } from '../lib/trip.ts';
+import { changed, newId, type Change } from './client.ts';
+import { Badge, Badges, Field, Linked, PersonSelect, read, SaveForm, Sheet, useFormId, useNames, usePeople, useTrip } from './ui.tsx';
 
 type Idea = Item<'idea'>;
 const VOTES = [
@@ -15,6 +15,8 @@ const VOTES = [
 const cat = (k: Category) => CATEGORIES.find((c) => c.key === k)!;
 export const mapsUrl = (i: Idea) =>
   `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([i.title, i.area, 'Japan'].filter(Boolean).join(' '))}`;
+
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 export function VoteRow({ idea }: { idea: Idea }) {
   const { trip, me, put, del } = useTrip();
@@ -35,23 +37,27 @@ export function VoteRow({ idea }: { idea: Idea }) {
   );
 }
 
-const facts = (i: Idea) =>
-  [i.area, i.cost && '¥'.repeat(i.cost), i.slot && SLOTS.find((s) => s.key === i.slot)!.label, i.closed?.length && `Shut ${i.closed.map((d) => WD[d]).join(', ')}`].filter(Boolean).join(' · ');
+const facts = (i: Idea, dated = false) =>
+  [i.area, i.cost && '¥'.repeat(i.cost), !dated && i.slot && SLOTS.find((s) => s.key === i.slot)!.label, i.closed?.length && `Shut ${i.closed.map((d) => WD[d]).join(', ')}`].filter(Boolean).join(' · ');
 
 export const statusOf = (i: Idea) =>
   i.bookedBy ? 'Booked' : i.needsBooking ? (i.bookBy ? `Book by ${long(i.bookBy).slice(4)}` : 'Needs booking') : '';
 
+/** "Tue 9 Mar · 19:30", or a span for something that runs for days. */
+export const whenOf = (i: Idea) =>
+  i.date ? [long(i.date) + (i.until ? ` to ${long(i.until)}` : ''), i.time ?? (i.slot && SLOTS.find((s) => s.key === i.slot)!.label)].filter(Boolean).join(' · ') : '';
+
 export default function Ideas() {
-  const { trip, me, openIdea } = useTrip();
+  const { trip, me, today, openIdea } = useTrip();
   const [adding, setAdding] = useState(false);
   const [category, setCategory] = useState<Category | null>(null);
-  const [show, setShow] = useState<'open' | 'vote' | 'planned'>('open');
+  const [show, setShow] = useState<'open' | 'vote' | 'planned'>(() => (location.hash === '#vote' ? 'vote' : 'open'));
   const waiting = trip.idea.filter((i) => i.category !== 'event' && votesFor(trip, i.id).waiting.includes(me!));
 
   const list = trip.idea
     .filter((i) => (show === 'planned' ? !!i.date : show === 'vote' ? waiting.includes(i) : !i.date))
     .filter((i) => !category || i.category === category)
-    .sort((a, b) => (show === 'planned' ? a.date!.localeCompare(b.date!) : score(trip, b.id) - score(trip, a.id) || b.createdAt.localeCompare(a.createdAt)));
+    .sort((a, b) => (show === 'planned' ? Number(lastDay(a)! < today) - Number(lastDay(b)! < today) || (a.date! + sortTime(a)).localeCompare(b.date! + sortTime(b)) : score(trip, b.id) - score(trip, a.id) || b.createdAt.localeCompare(a.createdAt)));
   const used = CATEGORIES.filter((c) => trip.idea.some((i) => i.category === c.key));
 
   return (
@@ -88,7 +94,7 @@ export default function Ideas() {
                   <span className="glyph" aria-hidden="true">{cat(i.category).glyph}</span>
                   <span>
                     <b>{i.title}</b>
-                    <small>{[i.date && long(i.date) + (i.time ? ` ${i.time}` : ''), facts(i), talk && `${talk} ${talk === 1 ? 'comment' : 'comments'}`].filter(Boolean).join(' · ') || cat(i.category).label}</small>
+                    <small>{[whenOf(i), facts(i, !!i.date), talk && `${talk} ${talk === 1 ? 'comment' : 'comments'}`].filter(Boolean).join(' · ') || cat(i.category).label}</small>
                   </span>
                   {statusOf(i) && <em className={i.bookedBy ? 'tag tag-ok' : 'tag'}>{statusOf(i)}</em>}
                 </button>
@@ -103,7 +109,10 @@ export default function Ideas() {
   );
 }
 
-export function IdeaForm({ idea, date, onDone }: { idea?: Idea; date?: string; onDone: () => void }) {
+export function IdeaForm({ idea: now, date, onDone }: { idea?: Idea; date?: string; onDone: () => void }) {
+  // As it was when the form opened, whatever friends do to it meanwhile.
+  const [idea] = useState(now);
+  const formId = useFormId(idea?.id);
   const { trip, me, put } = useTrip();
   const [title, setTitle] = useState(idea?.title ?? '');
   const [book, setBook] = useState(!!idea?.needsBooking);
@@ -111,11 +120,8 @@ export function IdeaForm({ idea, date, onDone }: { idea?: Idea; date?: string; o
   const twin = !idea && words.length > 3 && trip.idea.find((i) => i.title.toLowerCase().includes(words) || words.includes(i.title.toLowerCase()));
 
   return (
-    <form
-      className="form"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        const f = e.currentTarget;
+    <SaveForm
+      onSave={async (f) => {
         const v = read(f, ['title', 'category', 'area', 'link', 'notes', 'cost', 'slot', 'bookBy']);
         const closed = new FormData(f).getAll('closed').map(Number);
         const change = {
@@ -126,12 +132,12 @@ export function IdeaForm({ idea, date, onDone }: { idea?: Idea; date?: string; o
           bookBy: book ? v.bookBy : null,
           ...(date ? { date } : {}),
         } as Change<'idea'>;
-        const id = idea?.id ?? newId(v.title);
-        onDone();
+        const id = formId(v.title);
+        if (!(await put('idea', id, changed(idea, change)))) return false;
         // Suggesting something counts as being keen on it.
-        if ((await put('idea', id, change)) && !idea && v.category !== 'event') {
-          await put('vote', `${id}.${me}`, { idea: id, person: me!, value: 'want' });
-        }
+        if (!idea && v.category !== 'event') void put('vote', `${id}.${me}`, { idea: id, person: me!, value: 'want' });
+        onDone();
+        return true;
       }}
     >
       <Field label="What is it?">
@@ -173,23 +179,46 @@ export function IdeaForm({ idea, date, onDone }: { idea?: Idea; date?: string; o
       <label className="tickbox"><input type="checkbox" checked={book} onChange={(e) => setBook(e.target.checked)} /> Needs booking ahead</label>
       {book && <Field label="Book by" hint="It turns up under “Waiting on you” a week before."><input type="date" name="bookBy" defaultValue={idea?.bookBy} /></Field>}
       <button className="btn btn-go">{idea ? 'Save changes' : date ? `Add to ${long(date)}` : 'Add idea'}</button>
-    </form>
+    </SaveForm>
   );
 }
 
 export function IdeaSheet({ id, onClose }: { id: string; onClose: () => void }) {
-  const { trip, me, today, put, del } = useTrip();
+  const { trip, me, today, put, del, setToast } = useTrip();
   const { name } = usePeople();
   const names = useNames();
   const [editing, setEditing] = useState(false);
   const idea = trip.idea.find((i) => i.id === id);
-  if (!idea) return <Sheet title="Gone" onClose={onClose}><p>Someone deleted this. You can restore it from Info → Activity.</p></Sheet>;
+  if (!idea) return <Sheet title="Gone" onClose={onClose}><p>Someone deleted this. You can bring it back from Info → Deleted.</p></Sheet>;
 
   const v = votesFor(trip, id);
   const who = going(trip, idea);
   const comments = trip.comment.filter((c) => c.idea === id);
   const days = idea.date ? [] : bestDays(trip, idea, today);
-  const mine = trip.rsvp.find((r) => r.id === `${id}.${me}`)?.value;
+  const answer = (value: 'going' | 'out') => put('rsvp', `${id}.${me}`, { idea: id, person: me!, value, date: idea.date });
+  const clash = doubleBooked(trip, idea, me!);
+  const needs = trip.person.filter((p) => p.needs && !who.out.includes(p.id));
+
+  const setDay = async (date: string | null, time: string | null, until?: string | null) => {
+    const { change, unbook } = move(idea, date, time);
+    if (!(await put('idea', id, { ...change, ...(until === undefined ? {} : { until }) } as Change<'idea'>)) || !unbook) return;
+    setToast({
+      text: `The booking was for ${whenOf(idea)}, so it's marked as not booked. ${name(idea.bookedBy)} may need to change it.`,
+      action: 'It moved too',
+      undo: () => void put('idea', id, { bookedBy: idea.bookedBy, bookingNote: idea.bookingNote ?? null }),
+    });
+  };
+  const share = async () => {
+    const link = `${location.origin}/#${idea.date ? 'plan' : 'ideas'}/${id}`;
+    const text = [idea.title, whenOf(idea), idea.area].filter(Boolean).join(' · ');
+    try {
+      if (navigator.share) return await navigator.share({ text, url: link });
+      await navigator.clipboard.writeText(`${text}\n${link}`);
+      setToast({ text: 'Copied. Paste it in the group chat.' });
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') setToast({ bad: true, text: `Couldn't copy. Here's the link: ${link}` });
+    }
+  };
 
   return (
     <Sheet title={idea.title} onClose={onClose}>
@@ -197,12 +226,30 @@ export function IdeaSheet({ id, onClose }: { id: string; onClose: () => void }) 
         <IdeaForm idea={idea} onDone={() => setEditing(false)} />
       ) : (
         <>
-          <p className="facts">{[cat(idea.category).label, facts(idea)].filter(Boolean).join(' · ')}</p>
+          {idea.date && <p className="sheet-when">{whenOf(idea)}{statusOf(idea) && <em className={idea.bookedBy ? 'tag tag-ok' : 'tag'}>{statusOf(idea)}</em>}</p>}
+          <p className="facts">{[cat(idea.category).label, facts(idea, !!idea.date)].filter(Boolean).join(' · ')}</p>
           {idea.notes && <p className="notes"><Linked text={idea.notes} /></p>}
           <p className="links">
             <a href={mapsUrl(idea)} target="_blank" rel="noopener noreferrer">Find on Google Maps</a>
             {idea.link && <a href={idea.link} target="_blank" rel="noopener noreferrer">Website</a>}
+            <button type="button" className="linkish" onClick={share}>Share</button>
           </p>
+
+          {idea.date && (
+            <section>
+              <h3>Who's coming</h3>
+              <p className="coming">
+                {who.going.length > 0 && <span><Badges ids={who.going} /> {names(who.going).replace(/^you/, 'You')}</span>}
+                {who.unsure.length > 0 && <span className="quiet">Not sure yet: {names(who.unsure)}</span>}
+                {who.out.length > 0 && <span className="quiet">Not coming: {names(who.out)}</span>}
+              </p>
+              <fieldset className="seg" aria-label="Are you coming?">
+                <button type="button" aria-pressed={who.going.includes(me!)} onClick={() => answer('going')}>I'm in</button>
+                <button type="button" aria-pressed={who.out.includes(me!)} onClick={() => answer('out')}>Not this one</button>
+              </fieldset>
+              {who.going.includes(me!) && clash.length > 0 && <p className="warn">You're also down for {clash.map((c) => `${c.title}${c.time ? ` at ${c.time}` : ''}`).join(' and ')}.</p>}
+            </section>
+          )}
 
           {idea.category !== 'event' && (
             <section>
@@ -218,11 +265,11 @@ export function IdeaSheet({ id, onClose }: { id: string; onClose: () => void }) 
               <ul className="fits">
                 {days.map((d) => (
                   <li key={d.date}>
-                    <button type="button" onClick={() => put('idea', id, { date: d.date })}>
+                    <button type="button" onClick={() => setDay(d.date, idea.time ?? null)}>
                       <b>{long(d.date)}</b>
                       <Badges ids={d.here} /><Badges ids={d.maybe} faded />
                       <small>
-                        {d.clashes.length > 0 ? `Clashes with ${d.clashes.join(', ')}` : d.missing.length > 0 ? `${names(d.missing)} would miss it` : d.maybe.length > 0 ? `${names(d.maybe)} might be here` : 'Everyone who wants it is here'}
+                        {[d.clashes.length > 0 && `Clashes with ${d.clashes.join(', ')}`, d.missing.length > 0 && `${cap(names(d.missing))} would miss it`, d.maybe.length > 0 && `${cap(names(d.maybe))} might be here`, d.unknown.length > 0 && `No days yet from ${names(d.unknown)}`].filter(Boolean).join('. ') || 'Everyone who wants it is here'}
                       </small>
                     </button>
                   </li>
@@ -232,37 +279,33 @@ export function IdeaSheet({ id, onClose }: { id: string; onClose: () => void }) 
             {!idea.date && days.length === 0 && <p className="quiet">Suggestions appear once people set their days. You can still choose one.</p>}
             <form
               className="row"
-              key={`${idea.date}${idea.time}`}
+              key={`${idea.date}${idea.time}${idea.until}`}
               onSubmit={(e) => {
                 e.preventDefault();
-                const d = read(e.currentTarget, ['date', 'time']);
-                if (d.date) void put('idea', id, d as Change<'idea'>);
+                const d = read(e.currentTarget, ['date', 'time', 'until']);
+                if (d.until && d.until < d.date) return setToast({ bad: true, text: 'The last day is before the first.' });
+                void setDay(d.date, d.time, d.until === d.date ? null : d.until);
               }}
             >
               <Field label="Day"><input type="date" name="date" required min="2027-01-01" max="2027-12-31" defaultValue={idea.date} /></Field>
               <Field label="Time (Japan)"><input type="time" name="time" defaultValue={idea.time} /></Field>
+              {(idea.category === 'event' || idea.until) && <Field label="Every day until"><input type="date" name="until" min="2027-01-01" max="2027-12-31" defaultValue={idea.until} /></Field>}
               <button className="btn">{idea.date ? 'Move' : 'Set day'}</button>
-              {idea.date && <button type="button" className="btn btn-quiet" onClick={() => put('idea', id, { date: null, time: null })}>Take off calendar</button>}
+              {idea.date && <button type="button" className="btn btn-quiet" onClick={() => setDay(null, null)}>Take off calendar</button>}
             </form>
           </section>
 
-          {idea.date && (
-            <section>
-              <h3>Who's coming</h3>
-              <p className="coming">
-                {who.going.length > 0 && <span><Badges ids={who.going} /> {names(who.going).replace(/^you/, 'You')}</span>}
-                {who.unsure.length > 0 && <span className="quiet">Not sure yet: {names(who.unsure)}</span>}
-                {who.out.length > 0 && <span className="quiet">Not coming: {names(who.out)}</span>}
-              </p>
-              <fieldset className="seg" aria-label="Are you coming?">
-                <button type="button" aria-pressed={mine === 'going' || (!mine && who.going.includes(me!))} onClick={() => put('rsvp', `${id}.${me}`, { idea: id, person: me!, value: 'going' })}>I'm in</button>
-                <button type="button" aria-pressed={mine === 'out' || (!mine && who.out.includes(me!))} onClick={() => put('rsvp', `${id}.${me}`, { idea: id, person: me!, value: 'out' })}>Not this one</button>
-              </fieldset>
-            </section>
-          )}
-
           <section>
             <h3>Booking</h3>
+            {needs.length > 0 && <p className="needs">{needs.map((p) => <span key={p.id}><b>{p.name}:</b> {p.needs}</span>)}</p>}
+            {!idea.bookedBy && (
+              <p>
+                {idea.booker ? `${idea.booker === me ? 'You said you' : `${name(idea.booker)} said they`}'ll book this.` : 'Nobody has said they will book this.'}{' '}
+                {idea.booker === me
+                  ? <button type="button" className="linkish" onClick={() => put('idea', id, { booker: null })}>I can't after all</button>
+                  : <button type="button" className="linkish" onClick={() => put('idea', id, { booker: me!, needsBooking: true })}>I'll book it</button>}
+              </p>
+            )}
             {idea.bookedBy ? (
               <p>Booked by {name(idea.bookedBy)}. {idea.bookingNote} <button type="button" className="linkish" onClick={() => put('idea', id, { bookedBy: null, bookingNote: null })}>Undo booking</button></p>
             ) : (
@@ -294,12 +337,11 @@ export function IdeaSheet({ id, onClose }: { id: string; onClose: () => void }) 
             </ul>
             <form
               className="row"
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                const { text } = read(e.currentTarget, ['text']);
-                if (!text) return;
-                e.currentTarget.reset();
-                void put('comment', newId(), { idea: id, person: me!, text });
+                const form = e.currentTarget;
+                const { text } = read(form, ['text']);
+                if (text && (await put('comment', newId(), { idea: id, person: me!, text }))) form.reset();
               }}
             >
               <Field label="Add a comment"><input name="text" maxLength={500} required /></Field>
