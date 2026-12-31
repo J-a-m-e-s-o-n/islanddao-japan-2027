@@ -1,23 +1,33 @@
 ---
-import Base from '../layouts/Base.astro';
-import Hero from '../components/Hero.astro';
-import { loadTrip } from '../lib/loadTrip';
-import { TRIP_TITLE } from '../lib/trip';
-import heroImage from '../assets/segments/tokyo.jpg';
+import { getImage } from 'astro:assets';
+import App from '../app/App.tsx';
+import '../app/app.css';
+import tokyo from '../assets/tokyo.jpg';
 
-const { dateRange } = await loadTrip();
+const photo = await getImage({ src: tokyo, width: 1600, format: 'webp', quality: 70 });
 ---
 
-{/* The cover: one screen, one photo, one way in. The itinerary itself lives
-    at /overview/ — this page deliberately carries no cities, no footer, and
-    nothing that scrolls. */}
-<Base title={TRIP_TITLE}>
-  <main>
-    <Hero
-      image={heroImage}
-      imageAlt="Shibuya scramble crossing lit up at night"
-      imageCaption="Shibuya, after dark"
-      dateRange={dateRange}
-    />
-  </main>
-</Base>
+{/* One static page. It holds no trip data at all: everything comes from the
+    API, after the passcode. */}
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>IslandDAO Japan 2027</title>
+    <meta name="description" content="Our group's trip planner." />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#14181b" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon-180.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=M+PLUS+1:wght@400;500;700;800&display=swap" />
+  </head>
+  <body style={`--photo: url(${photo.src})`}>
+    <App client:only="react">
+      <p slot="fallback" class="center quiet">Loading the trip…</p>
+    </App>
+    <noscript><p class="center">The planner needs JavaScript.</p></noscript>
+  </body>
+</html>

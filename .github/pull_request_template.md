@@ -1,10 +1,10 @@
 ## What changed
 
-<!-- One or two lines. "Added three ramen places in Shinjuku." -->
+<!-- One or two lines. -->
 
 ## Checklist
 
 - [ ] `pnpm check` passes
-- [ ] The diff only touches what I meant to change
-- [ ] Nothing private: no confirmation numbers, room or door codes, passport or wallet details
-- [ ] If this moves dates, stays or day trips, the group has agreed (link the issue or chat)
+- [ ] Looked at it on a phone-sized screen
+- [ ] No names, plans, passcodes or real screenshots (this repo is public)
+- [ ] Trips already saved still load and can still be edited

@@ -1,155 +1,84 @@
-# How the code works
+# How it works
 
-Read this before changing anything outside `src/content/`. For adding to the
-plan, [`AGENTS.md`](../AGENTS.md) is enough.
+One static page, a small API, and a Redis database. ⚠️ marks what loses or leaks
+people's data if it's changed carelessly.
 
-A static Astro site with no backend, hosted on GitHub Pages. All state is
-markdown in `src/content/`; the site derives itself from it at build time.
+```
+src/lib/      what a trip is: schemas, dates, and everything derived from them
+src/server/   storage, passcode, and the only code that writes
+src/pages/    index.astro (the page) and api/ (the server)
+src/app/      the React app
+scripts/trip.mjs   the command agents use; goes through the same API
+```
 
-## Pages
+## Data
 
-- **`/`** (`src/pages/index.astro` → `Hero`) — the cover. One viewport, no
-  scroll, no map.
-- **`/overview/`** (`src/pages/overview.astro` → `PlanBoard` → `PlanTimeline`)
-  — the editable timeline. The only page owned by JavaScript: it renders
-  nothing without it, by design.
-- **`/map/<city>/`** (`src/pages/map/[city].astro`) — one page per stay: its
-  places beside a map. Must stay readable with JavaScript off.
-- **`404.astro`**
+Every item has a `kind` and an `id`, and a schema in `src/lib/schema.ts` that the
+site, API and command all share. To add a field, add it there; to add a feature,
+prefer a new kind.
 
-**Every internal link goes through `url()` in `src/lib/url.ts`.** GitHub Pages
-serves a project repo under `/<repo>/`, so a bare `href="/overview/"` works
-locally and 404s in production. Keep the trailing slash on page paths. To test:
-`BASE_PATH=/some-repo pnpm build`.
+- ⚠️ **One thing per item.** Votes, RSVPs and to-do ticks are separate items with
+  the id `<parent>.<person>`, not lists on their parent, so two people acting at
+  once can't overwrite each other. Don't turn them into lists.
+- ⚠️ **Writes are compare-and-set** (`save` in `src/server/items.ts`). A change
+  sends only the fields it touches. The server merges them onto the latest copy
+  and retries if someone got there first. `null` clears a field.
+- **Deleting hides an item**, so it can be restored. Erasing is separate, final,
+  and also scrubs the activity log.
+- ⚠️ **Existing data must keep validating.** New fields are optional. Tightening
+  a rule makes older items impossible to edit.
+- Links must be http(s): they become `href`s, and `javascript:` is a valid URL.
+- Dates are `YYYY-MM-DD` strings for the day in Japan, with arithmetic in UTC
+  (`src/lib/dates.ts`). "Today" is Japan's today. Never use local-time `Date`.
 
-**Only `/map/<city>/` may load Google Maps.** Map loads are what the quota
-counts, so the cover and the timeline must never instantiate one.
+## Storage
 
-## Dates — `src/lib/trip.ts`
+`src/server/store.ts` has one interface and two versions: Upstash Redis over REST
+in production, and a JSON file in `.data/` for `pnpm dev`.
 
-`EVENT` is IslandDAO's announced dates and is what the cover prints. `TRIP` is
-the window the timeline covers, one travel day wider on each side. Both are
-code, not content, so they survive an empty itinerary.
+- ⚠️ **Keys start with `VERCEL_ENV`**, because previews share the production
+  database. Without that, trying a branch would edit the real trip. Changing the
+  prefix makes the current trip disappear from the site.
+- There's no fallback in production. Vercel's disk is temporary, so with no
+  database the site refuses to start instead of losing what people type.
 
-- The stops tile `TRIP` exactly. Dragging a boundary moves a day between
-  neighbours and never changes the length. No export writes to this file.
-- Keep a gap at each end. Stops are inserted at the boundary between two bars,
-  so a single bar covering the whole window offers nowhere to insert one.
-- Changing `TRIP` makes every browser discard its local edits, and fails the
-  build while `proposals.md` holds schedules from the old window.
-- All date arithmetic is UTC. Content dates are date-only; a datetime would be
-  read in the build machine's timezone and shift the day.
+## Access
 
-## Content collections — `src/content.config.ts`
+`src/server/auth.ts`. One shared passcode: people swap it for a cookie, agents
+send it as a bearer token. It proves someone is in the group, not which person
+they are. The name on a change is taken on trust.
 
-`segments` (stays), `daytrips` and `stops` (places). zod validates them at build
-time and **strips unknown keys silently**. `buildItinerary` in
-`src/lib/itinerary.ts` joins them:
+- ⚠️ **Every API route calls `gate`** before touching data, apart from signing in
+  and the calendar feed, whose address contains its own secret.
+- The page is public and static, so it must never contain trip data.
+- With a missing or short passcode, everything is refused.
+- Ten wrong guesses block that address for ten minutes.
+- Cookie writes need an `x-trip` header, which other sites can't send.
+- Cookie and feed tokens come from a slow hash of the passcode, so changing it
+  invalidates both.
 
-- Dated stops attach to the stay whose range contains the date. Undated ones
-  attach by `city`, to a stay or to a day trip's `cities` (default: its name).
-- Day-trip places are folded into the base's map page.
-- A city visited twice gets numbered slugs (`tokyo`, `tokyo-2`). Read
-  `SegmentItinerary.slug`; never call `citySlug(city)` for a stay. Only the
-  first stay in a city claims its ideas and day trips.
-- City and day-trip slugs share one namespace, and a collision fails the build.
-- Anything that matches nothing is a `[itinerary]` warning, which
-  `scripts/check.mjs` turns into a failure.
+## The app
 
-Lodging, `arrive`/`depart`/`there`/`back` legs, hero photos and taglines are
-validated and survive export, but nothing draws them. There is no per-day travel
-flag: a travel day is a day no stay covers.
+`src/app/client.ts` holds the page's copy of the trip. Changes show immediately,
+go to the server in order, and roll back with a message if refused. It checks for
+other people's changes every 12 seconds, and ignores an answer that's older than
+something just changed here. The last copy is kept in `localStorage` for offline
+reading and cleared on sign-out. `public/sw.js` keeps the page itself available
+offline and never touches `/api`.
 
-## The timeline and the export loop
+Everything worked out from the data is a tested pure function in
+`src/lib/trip.ts`: overlaps, best days, who's coming, balances, and what's
+waiting on you. Put new logic there, not in components.
 
-1. **Seed** (`src/lib/plan/seed.ts`). `seedDoc` turns the content into a
-   `TripDoc` at build time; `seedProposals` decodes `proposals.md`.
-2. **Edit.** `PlanTimeline` keeps a `PlanStore` in `localStorage` under
-   `STORE_KEY` (`variants.ts`).
-3. **Export** (`export.ts`). `exportStore` renders the main schedule as
-   markdown, the others as `proposals.md`, and lists deletions and warnings.
-4. **Apply.** `pnpm plan:apply` writes the bundle to disk. It refuses any path
-   outside `src/content/**.md`, because the bundle is a downloaded file.
+## Look
 
-What must stay true, or people lose work:
+Tokyo station signs. White signs on platform grey, black type, exit-sign yellow
+for the thing to press. Each person is a metro line: a colour and a lettered
+badge. Days when everyone's in town are drawn as an interchange. Colour only ever
+means a person, apart from yellow (act), amber (needs attention) and red
+(problem), and nothing relies on colour alone.
 
-- **Nodes carry raw file text (`source`), not parsed values.** Export re-sets
-  only the keys the editor owns. Rebuilding frontmatter from parsed data would
-  drop comments, formatting and unknown keys.
-- **The editor never edits `source`.** That is what lets `exportStore` swap in
-  the committed text before writing (`withCommittedSources`), so an export can't
-  revert notes, lodging or flights a teammate merged while a browser held an
-  older copy. The stale banner doesn't cover this: `hashDoc` ignores file text.
-- **A missing file is only a deletion when the schedule isn't stale.** From an
-  older plan, "missing" may mean a teammate just added it, so export warns and
-  leaves it alone.
-- **An untouched plan exports byte-identical.** `seedDoc` asserts this on every
-  build. If it fires after a content edit, fix the emitter or the overlap; don't
-  reformat content to suit it. `setKey` leaves a key alone when it already
-  means the new value, so quotes and inline comments are safe.
-- **`proposals.md` is machine state.** It's asserted byte-stable too, and a
-  malformed one fails the build rather than being dropped.
-- **Bump `STORE_KEY`** whenever the shape of `TripDoc` or `PlanStore` changes.
+## Checks
 
-### Files
-
-- `doc.ts` — the `TripDoc` type and every edit, as pure functions. Anything that
-  shortens a stop must call `clampToLength`. Commit edits through the updater
-  form (`commit((d) => …)`), or two in one render lose the first.
-- `variants.ts` — the store: which schedules exist and which one is main. Being
-  main decides what EXPORT writes as markdown, never what may be edited.
-- `frontmatter.ts` — edits top-level keys as text. `hours.ts` — durations.
-- `PlanTimeline.tsx` — store, selection, persistence, header. `sel` always names
-  a node in the main schedule and is re-resolved every render.
-- `PlanTrack.tsx` — one draggable track, used by PLAN and by every COMPARE row.
-  Drag listeners go on `window` and read live values through refs. A boundary's
-  `+` must stay inside `.pl-handle`'s box, and `.pl-zone` must stay z-auto, or
-  the buttons become unreachable.
-- `ComparePane.tsx` — one compact row per schedule, with no detail pane. Its
-  gutter width is duplicated in `.pl-cmp-gutter`; keep them equal.
-- `DetailPane.tsx` — below the PLAN track. Links to the stay's map page, which
-  exists only for committed stays.
-- `PlanBoard.astro` — mounts the island and holds all its CSS, `is:global`
-  because island DOM sits outside Astro's style scoping.
-
-`/map/<city>/` links back to `/overview/#<city>`, and the timeline reads that
-hash on load. Keep both ends in step.
-
-## Map pages
-
-`Filters.tsx` and `MapSlot.tsx` never render content; they toggle and highlight
-rows Astro already rendered. Their contract is
-`#<slug>` ⊃ `.idea[data-id][data-group]`.
-
-- The row element *is* the `<a>`. A link inside one is invalid HTML and breaks
-  the row out of its section, which is why place descriptions can't contain
-  links.
-- With no API key, or if Google fails, the map falls back to a pin chart drawn
-  from real coordinates. A dead map must never break the page.
-- Emoji live in `src/lib/categories.ts` and `src/lib/travel.ts`, never in
-  content.
-
-## Style
-
-Two looks that don't mix. The cover and map pages are **paper**: EB Garamond,
-Caveat, Karla, tape and tilt, with shared marks in `Base.astro`. The timeline is
-a **tool**: Sora, Space Mono, blue accent, every rule prefixed `.pl-`.
-
-`Yuji Syuku` is requested with only the characters used by `cityJa` values, so
-there is nothing to keep in sync. Any animation needs a
-`prefers-reduced-motion` reset. Empty states should say they're empty.
-
-## Tooling
-
-pnpm is pinned in `package.json`; `pnpm-workspace.yaml` explains each setting.
-
-- Package versions younger than 7 days won't resolve. That's deliberate.
-- Install scripts are blocked.
-- `sharp` is a direct dependency because pnpm would otherwise not expose it to
-  Astro's image build.
-- The `vite` override keeps `pnpm dev` working with `@astrojs/react`.
-
-`.github/workflows/check.yml` runs `pnpm check` on pull requests.
-`deploy.yml` builds and publishes `main`, taking the URL from the repo's Pages
-settings. Its build job must declare `environment: github-pages`, or the Maps
-credentials resolve to empty strings without an error.
+`pnpm check` runs types, the build, then the tests. `test/deployed.test.ts` runs
+the actual function Vercel would, against a real Redis.

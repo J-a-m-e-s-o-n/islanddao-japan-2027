@@ -1,129 +1,74 @@
 # IslandDAO Japan 2027 🇯🇵
 
-Our group's plan for **IslandDAO in Tokyo, 1–19 March 2027**: where we are each
-day, places to go, day trips and reservations. It's a website built from small
-text files in this repo. You change a file, open a pull request, and
-once it's merged the site updates.
+A shared trip planner for a few friends going to
+[IslandDAO](https://islanddao.org/events/v6-japan-2027) in Tokyo, 1–19 March
+2027. Not an official IslandDAO site.
 
-This is our own trip plan, not an official IslandDAO site. For the event itself
-see [islanddao.org](https://islanddao.org/events/v6-japan-2027).
+- **Days:** everyone marks when they're in town, and the days you're all there
+  stand out.
+- **Ideas:** add restaurants, sights and day trips. Everyone votes, and the site
+  suggests the days when the people who are keen are around.
+- **Plan:** a shared calendar with who's coming and what's booked, which you can
+  subscribe to from Google or Apple Calendar.
+- **To-do and Money:** who's doing what, and who owes whom, in yen.
+- **Home:** what's next, and what's waiting on *you*, so nobody has to chase.
 
-## Start here: point your agent at it
+The trip itself is behind a passcode and stored in a private database. **This
+repo is public and holds only the code**, so please don't put names, plans or the
+passcode in it.
 
-You don't need to know the codebase, or how to code. Open Claude Code (or
-Codex, Cursor, whichever you use) and paste this, with your own request:
+## I'm on the trip
 
-> Clone https://github.com/J-a-m-e-s-o-n/islanddao-japan-2027
-> and read AGENTS.md. I'm one of the people on this trip. I'd like to **add a ramen place in Shinjuku called ___**. Make the
-> change on a new branch, run `pnpm check`, and open a pull request.
+1. Open the site, type the group passcode, and pick your name or add yourself.
+2. Go to **Days** and set when you're in town. Everything else builds on that.
+3. Vote on **Ideas**, and add your own.
 
-Other things you can ask for:
+On a phone, use "Add to Home Screen" and it works like an app. Offline it shows
+the last copy it loaded, but changes need a connection.
 
-- "What's planned so far, and what's still undecided?"
-- "Add these five places from my Google Maps list: …"
-- "I've booked dinner at ___ on March 8 at 7pm. Add it."
-- "Suggest three day trips from Tokyo. I'll pick which ones to add."
-- "Add my flight: landing at Haneda on Feb 28 at 3pm."
-- "Review the open pull requests and tell me what changed."
+### Use your own Claude (or another agent)
 
-Claude Code reads [`CLAUDE.md`](CLAUDE.md) automatically, and most other agents
-read [`AGENTS.md`](AGENTS.md). Both hold the same instructions, so everyone's
-agent follows the same rules.
+Your agent can read and change the same live plan. Paste this:
 
-**You need** write access to this repo (ask whoever shared it with you) and an
-agent that can use your GitHub account. To run the site yourself you also need
-[Node](https://nodejs.org) 22.13 or newer.
+> Clone https://github.com/J-a-m-e-s-o-n/islanddao-japan-2027 and follow
+> AGENTS.md to set up. I'm on this trip. Tell me what's planned and what's
+> waiting on me.
 
-## How we work together
+It will ask you to put the site address, passcode and your name in a file called
+`.env`. Type those in yourself instead of pasting the passcode into the chat.
+Then ask for things like:
 
-- **Add ideas freely.** A place or a day trip without a date is only a
-  suggestion. Nobody needs to approve the idea first.
-- **Agree before changing the shared plan.** That means dates, which cities
-  we stay in, and which day a day trip happens. Open an issue or raise it in the
-  group chat, then make the PR.
-- **Not sure? Make a proposal.** The timeline's COMPARE view holds alternative
-  schedules side by side, so you can show an idea without touching the main
-  plan.
-- **Keep pull requests small**, one topic each. Merge yours once the check is
-  green, and get someone else's OK first if it changes the shared plan.
-- **Merging publishes.** The site redeploys on every merge to `main`.
+- "I'm in Tokyo March 3 to 15, maybe until the 17th."
+- "Find three good ramen places near Shibuya. I'll tell you which to add."
+- "When could we all do a day trip to Kamakura?"
+- "I paid ¥21,450 for dinner with Kai and Mina. Split it."
 
-### ⚠️ This repo is public
+## Putting it online (once)
 
-Anyone can read every file, commit and pull request. Don't commit confirmation numbers, room or door codes, passport details, phone
-numbers, wallet addresses, or the address of a private rental. Git keeps history,
-so deleting something later doesn't remove it. Only add someone else's travel
-dates if they're fine with it.
+1. In [Vercel](https://vercel.com/new), import this repo. It detects Astro; leave
+   the build settings alone.
+2. In the project, open **Storage** and add **Upstash Redis**. The free plan is
+   plenty for a small group. Connect it to the project.
+3. In **Settings → Environment Variables**, add `TRIP_PASSCODE`: at least 10
+   characters, and not something guessable like the event's name. A few random
+   words work well.
+4. **Redeploy**, so the settings take effect. Then open the site, join, and send
+   your friends the address and passcode.
 
-## What's on the site
+Until the passcode and database are both there, the site refuses to open and
+tells you what's missing.
 
-| Page           | What it shows                                                                  |
-| -------------- | ------------------------------------------------------------------------------ |
-| `/`            | The cover                                                                      |
-| `/overview/`   | The timeline: every day, where we are, and day trips. You can edit it in place |
-| `/map/tokyo/`  | Every place on our Tokyo list, with a map and filters. One page per city       |
+**Good to know**
 
-Lodging and flights can be recorded in the repo, and your agent can read them
-back to you, but the site doesn't show them yet.
+- Preview deployments keep their own separate practice data.
+- Changing `TRIP_PASSCODE` and redeploying signs everyone out and changes the
+  calendar address. Do that if the passcode gets out.
+- **Info → Download a backup** saves everything as a file. Worth doing before the
+  trip.
+- Everyone with the passcode can see and change everything. There are no separate
+  accounts, so keep door codes, passport details and wallet addresses out of it.
 
-## Adding things by hand
-
-Every item is one short file, and you can create it straight on GitHub with
-**Add file → Create new file**.
-
-**A place** goes in `src/content/stops/`, for example
-`src/content/stops/some-ramen-place.md`:
-
-```markdown
----
-title: Some Ramen Place
-city: Tokyo
-category: food
-link: https://example.com/
-lat: 35.0000
-lng: 139.0000
----
-
-Why it's worth going, in a sentence or two.
-```
-
-`title`, `city` and `category` are required. For the coordinates, right-click
-the spot in Google Maps and click the numbers to copy them. If it's a real
-booking, add `date: 2027-03-08` and `time: "19:00"` (keep the quotes).
-
-**A day trip** goes in `src/content/daytrips/`:
-
-```markdown
----
-name: Kamakura
-parent: Tokyo
----
-
-What we'd do there.
-```
-
-Every field, the list of categories, and the format for stays, lodging and
-flights are in [`AGENTS.md`](AGENTS.md).
-
-## Editing the timeline
-
-On `/overview/`, drag a bar to reorder stays, drag the line between two bars to
-move a day across, press **+** to add a stop or day trip, and double-click to
-rename.
-
-**Your edits stay in your own browser until you export them.**
-
-1. If a banner says the committed plan has changed, press **RESET** first.
-   Otherwise you're editing an old version.
-2. Make your changes and press **EXPORT**. A text file downloads.
-3. Give it to your agent: *"Apply this exported plan on a new branch, check the
-   diff only contains my changes, and open a PR."* Or run it yourself:
-
-```bash
-pnpm plan:apply ~/Downloads/islanddao-japan-2027-content.txt
-```
-
-## Running it locally
+## Working on the site
 
 ```bash
 corepack enable
@@ -137,33 +82,16 @@ pnpm install
 pnpm dev
 ```
 
-Then open http://localhost:4321. Before opening a pull request:
-
-```bash
-pnpm check
-```
-
-It builds the site and catches typos, such as a place in a city that isn't on
-the plan. The same check runs on every pull request.
-
-## One-time setup (whoever owns the repo)
-
-1. Invite everyone under **Settings → Collaborators**.
-2. Turn on hosting: **Settings → Pages → Source → GitHub Actions**, then re-run
-   the deploy workflow. The Pages URL and any custom domain are picked up
-   automatically.
-3. Protect the plan: **Settings → Rules → Rulesets**, require a pull request
-   and the `check` status on `main`.
-4. Optional: for real Google maps, add `PUBLIC_GOOGLE_MAPS_API_KEY` (secret) and
-   `PUBLIC_GOOGLE_MAPS_ID` (variable) to the `github-pages` environment.
-   [`.env.example`](.env.example) explains how to restrict the key. Without them
-   the site draws a simple pin chart instead.
+Then open http://localhost:4321 and use the passcode `tokyo-dev`. It keeps a
+practice trip on your computer. `pnpm check` runs the type check, build and
+tests, and has to pass before a pull request is merged. Some tests need
+`redis-server` and are skipped without it. How it fits together is in
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## Credits
 
-Built from [BlakeHenry/Japan2026](https://github.com/BlakeHenry/Japan2026),
-under the [MIT License](LICENSE). How the code works is in
-[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+Started from [BlakeHenry/Japan2026](https://github.com/BlakeHenry/Japan2026),
+under the [MIT License](LICENSE).
 
 Photo: [Tokyo Shibuya Scramble Crossing 2018-10-09](https://commons.wikimedia.org/wiki/File:Tokyo_Shibuya_Scramble_Crossing_2018-10-09.jpg),
 Wikimedia Commons, CC BY-SA 2.0.

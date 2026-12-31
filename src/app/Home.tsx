@@ -1,0 +1,87 @@
+import { ALMANAC, EVENT, addDays, daysBetween, long, runs } from '../lib/dates.ts';
+import { everyoneDays, going, hasSetDays, nudges, whoIsIn } from '../lib/trip.ts';
+import { Activity } from './Info.tsx';
+import { Badges, useNames, usePeople, useTrip } from './ui.tsx';
+
+export default function Home() {
+  const { trip, me, today, go, openIdea } = useTrip();
+  const { name } = usePeople();
+  const names = useNames();
+  const todo = nudges(trip, me!, today);
+  const away = daysBetween(today, EVENT.start);
+  const together = everyoneDays(trip).filter((d) => d >= today);
+  const unset = trip.person.filter((p) => !hasSetDays(trip, p.id));
+
+  const board = [
+    ...trip.idea.filter((i) => i.date && i.date >= today).map((i) => ({ key: i.id, date: i.date!, time: i.time, what: i.title, where: i.area, who: going(trip, i).going, open: () => openIdea(i.id), flag: i.bookedBy ? 'Booked' : i.needsBooking ? 'Not booked' : '' })),
+    ...trip.travel.filter((t) => t.date >= today).map((t) => ({ key: t.id, date: t.date, time: t.time, what: `${name(t.person)} ${t.direction === 'arrive' ? 'arrives' : 'leaves'}`, where: t.text, who: [t.person], open: () => go('info'), flag: '' })),
+  ]
+    .sort((a, b) => a.date.localeCompare(b.date) || (a.time ?? '99').localeCompare(b.time ?? '99'))
+    .slice(0, 6);
+  const soon = ALMANAC.filter((a) => a.date >= today && a.date <= addDays(today, 7));
+  const now = whoIsIn(trip, today).in;
+
+  return (
+    <>
+      <section className="board" aria-label="Next up">
+        <header>
+          <h1>{away > 0 ? `${away} ${away === 1 ? 'day' : 'days'} to go` : today <= EVENT.end ? long(today) : 'That was the trip'}</h1>
+          <p>{now.length > 0 ? `In town today: ${names(now)}` : `${EVENT.name} · Tokyo · 1–19 March 2027`}</p>
+        </header>
+        {board.length === 0 ? (
+          <p className="board-empty">Nothing on the calendar yet. Put a favourite idea on a day and it shows up here.</p>
+        ) : (
+          <ol>
+            {board.map((b) => (
+              <li key={b.key}>
+                <button type="button" onClick={b.open}>
+                  <span className="board-when">{b.date === today ? 'Today' : long(b.date)}<b>{b.time ?? ''}</b></span>
+                  <span className="board-what">{b.what}<small>{[b.where, b.flag].filter(Boolean).join(' · ')}</small></span>
+                  <Badges ids={b.who} />
+                </button>
+              </li>
+            ))}
+          </ol>
+        )}
+        {soon.map((a) => <p key={a.label} className="board-note">{long(a.date)}: {a.label}</p>)}
+      </section>
+
+      <div className="cols">
+        <section className="panel">
+          <h2>Waiting on you</h2>
+          {todo.length === 0 ? (
+            <p className="quiet">Nothing. You're all caught up.</p>
+          ) : (
+            <ul className="nudges">
+              {todo.map((n) => (
+                <li key={n.key}>
+                  <button type="button" onClick={() => go(n.to === 'calendar' ? 'plan' : n.to)}>
+                    <span>{n.text}</span>
+                    {n.urgent && <em>Soon</em>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="panel">
+          <h2>All here together</h2>
+          {trip.person.length < 2 ? (
+            <p className="quiet">You're the only one here so far. Send the invite link from Info.</p>
+          ) : together.length > 0 ? (
+            <p className="big-line">{runs(together)}<small>{together.length} {together.length === 1 ? 'day' : 'days'}. Good for the big group plans.</small></p>
+          ) : (
+            <p className="quiet">{unset.length > 0 ? `Still need days from ${names(unset.map((p) => p.id))}.` : 'No single day works for everyone. Days shows the best partial overlap.'}</p>
+          )}
+          <button type="button" className="btn" onClick={() => go('days')}>See everyone's days</button>
+        </section>
+      </div>
+
+      <section className="panel">
+        <h2>Latest changes</h2>
+        <Activity limit={5} brief />
+      </section>
+    </>
+  );
+}

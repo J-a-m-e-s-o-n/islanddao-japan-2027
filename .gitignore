@@ -1,14 +1,9 @@
-# build output
 dist/
-# generated types
 .astro/
-
-# dependencies
+.vercel/
+.data/
 node_modules/
-
-# environment variables
 .env
-.env.production
-
-# macOS
+.env.*
+!.env.example
 .DS_Store
