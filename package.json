@@ -9,7 +9,7 @@
     "build": "astro build",
     "trip": "node --no-warnings scripts/trip.mjs",
     "test": "node --no-warnings --test \"test/*.test.ts\"",
-    "check": "tsc --noEmit && astro build && pnpm test"
+    "check": "astro sync && tsc --noEmit && astro build && pnpm test"
   },
   "dependencies": {
     "@astrojs/react": "^6.0.2",
