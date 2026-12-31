@@ -1,7 +1,7 @@
 /** Everything worked out FROM the stored items. Pure, so it can be tested. */
 import { EVENT, addDays, long, range, runs, short, weekday } from './dates.ts';
 import type { Item, Kind, Slot } from './schema.ts';
-import { SLOTS } from './schema.ts';
+import { PAIRED, SLOTS } from './schema.ts';
 
 export type Trip = { [K in Kind]: Item<K>[] };
 
@@ -288,6 +288,79 @@ export function missingTravel(trip: Trip, person: string, today: string): ('arri
   ];
 }
 
+/**
+ * Ideas still waiting for this person's vote. Not ones that have been and gone,
+ * and saying "I'm in" to a plan is an answer, so don't ask for a vote as well.
+ */
+export const toVote = (trip: Trip, me: string, today: string): Item<'idea'>[] =>
+  trip.idea.filter(
+    (i) =>
+      i.category !== 'event' &&
+      !(i.date && lastDay(i)! < today) &&
+      votesFor(trip, i.id).waiting.includes(me) &&
+      !trip.rsvp.some((r) => r.idea === i.id && r.person === me && r.date === i.date)
+  );
+
+/**
+ * The part of the log worth sending. A few people swiping adds dozens of votes,
+ * which mustn't push out the news that dinner has moved. Newest first.
+ */
+export const recent = <T extends { kind: string }>(log: T[], keep = 80): T[] => {
+  let other = 0;
+  return log.filter((e, i) => (PAIRED.includes(e.kind as Kind) ? i < keep : other++ < keep));
+};
+
+export interface News {
+  idea: Item<'idea'>;
+  /** Comments from friends, oldest first. */
+  comments: Item<'comment'>[];
+  /** Friends newly keen on something this person hasn't ruled out. */
+  keen: string[];
+  /** The latest change to the plan itself, like "now Fri 5 Mar 19:00". */
+  change?: string;
+  /** When the newest of these happened. Marking it read means "up to here". */
+  at: string;
+}
+
+/**
+ * What friends have said and changed since this person last looked, gathered by
+ * idea so nobody has to piece it together from a chat. Ideas they haven't voted
+ * on turn up when swiping, so those only appear here for comments and changes.
+ */
+export function catchUp(
+  trip: Trip,
+  log: { at: string; by?: string; kind: Kind; id: string; detail?: string }[],
+  me: string,
+  since: (idea: string) => string
+): News[] {
+  return trip.idea
+    .map((idea) => {
+      const from = since(idea.id);
+      const fresh = (x: { updatedAt: string; updatedBy?: string }) => x.updatedAt > from && x.updatedBy !== me;
+      const mine = trip.vote.find((v) => v.idea === idea.id && v.person === me)?.value;
+      const comments = trip.comment.filter((c) => c.idea === idea.id && c.person !== me && fresh(c));
+      const votes = mine && mine !== 'pass'
+        ? trip.vote.filter((v) => v.idea === idea.id && v.person !== me && v.value === 'want' && fresh(v))
+        : [];
+      const changes = log.filter((e) => e.kind === 'idea' && e.id === idea.id && e.detail && e.at > from && e.by !== me);
+      const newest = changes.reduce<(typeof changes)[number] | undefined>((a, b) => (a && a.at >= b.at ? a : b), undefined);
+      const live = new Set(trip.person.map((p) => p.id));
+      const at = [...comments.map((c) => c.updatedAt), ...votes.map((v) => v.updatedAt), ...(newest ? [newest.at] : [])].sort().at(-1) ?? '';
+      return { idea, comments, keen: votes.map((v) => v.person).filter((p) => live.has(p)), change: newest?.detail, at };
+    })
+    .filter((n) => n.comments.length + n.keen.length > 0 || n.change)
+    .sort((a, b) => b.at.localeCompare(a.at));
+}
+
+/** Undated ideas this person and at least one friend are keen on, best first. */
+export const matches = (trip: Trip, me: string): Item<'idea'>[] =>
+  trip.idea
+    .filter((i) => {
+      const { want } = votesFor(trip, i.id);
+      return !i.date && want.includes(me) && want.length > 1;
+    })
+    .sort((a, b) => score(trip, b.id) - score(trip, a.id));
+
 // --- Money -------------------------------------------------------------------
 
 /** Positive = owed money, negative = owes it. Always sums to zero. */
@@ -394,12 +467,10 @@ export function nudges(trip: Trip, me: string, today: string): Nudge[] {
       to: 'info',
     });
   }
-  // Saying "I'm in" to a plan is an answer; don't ask for a vote as well.
-  const answered = (i: Item<'idea'>) => trip.rsvp.some((r) => r.idea === i.id && r.person === me && r.date === i.date);
-  const toVote = ahead.filter((i) => i.category !== 'event' && !answered(i) && votesFor(trip, i.id).waiting.includes(me));
-  if (toVote.length) out.push({ key: 'vote', text: `Vote on ${n(toVote.length, 'idea', 'ideas')}`, to: 'vote' });
+  const votes = toVote(trip, me, today);
+  if (votes.length) out.push({ key: 'vote', text: `Vote on ${n(votes.length, 'idea', 'ideas')}`, to: 'vote' });
   const unsure = ahead
-    .filter((i) => i.date && i.category !== 'event' && going(trip, i).unsure.includes(me) && !toVote.includes(i))
+    .filter((i) => i.date && i.category !== 'event' && going(trip, i).unsure.includes(me) && !votes.includes(i))
     .sort((a, b) => a.date!.localeCompare(b.date!));
   for (const i of unsure.slice(0, 3)) {
     out.push({ key: `rsvp-${i.id}`, text: `Are you coming to ${i.title}, ${long(i.date!)}?`, to: `plan/${i.id}`, urgent: i.date! <= addDays(today, 2) });

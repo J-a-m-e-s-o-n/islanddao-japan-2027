@@ -6,12 +6,14 @@ A shared trip planner for a few friends going to
 
 - **Days:** everyone marks when they're in town, and the days you're all there
   stand out.
-- **Ideas:** add restaurants, sights and day trips. Everyone votes, and the site
-  suggests the days when the people who are keen are around.
+- **Ideas:** add restaurants, sights and day trips. Everyone swipes right for keen
+  or left for pass, the site says when you match, and it suggests the
+  days when the people who are keen are around.
 - **Plan:** a shared calendar with who's coming and what's booked, which you can
   subscribe to from Google or Apple Calendar.
 - **To-do and Money:** who's doing what, and who owes whom, in yen.
-- **Home:** what's next, and what's waiting on *you*, so nobody has to chase.
+- **Home:** what's next, what's waiting on *you*, and what friends said about each
+  idea since you last looked, so nobody has to chase or scroll back through a chat.
 
 The trip itself is stored in a private database. **This repo is public and holds
 only the code**, so please don't put names, plans or the site's address in it.

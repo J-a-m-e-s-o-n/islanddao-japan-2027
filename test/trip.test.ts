@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { long, range, runs, todayInJapan } from '../src/lib/dates.ts';
 import { toIcs } from '../src/lib/ics.ts';
 import type { Item } from '../src/lib/schema.ts';
-import { balances, bedlessNights, bestDays, dayTrouble, dayWarnings, missingTravel, calendarDays, everyoneDays, doubleBooked, going, move, nudges, settlements, slotOf, todoState, toTrip, votesFor, mergeDays, setSpan } from '../src/lib/trip.ts';
+import { balances, bedlessNights, bestDays, catchUp, dayTrouble, dayWarnings, matches, missingTravel, calendarDays, everyoneDays, doubleBooked, going, move, nudges, recent, settlements, slotOf, todoState, toTrip, toVote, votesFor, mergeDays, setSpan } from '../src/lib/trip.ts';
 
 let t = 0;
 const item = (kind: string, id: string, d: object = {}): Item =>
@@ -179,6 +179,49 @@ describe('to-dos and nudges', () => {
     assert.deepEqual(dayWarnings(trip, i), ['Ramen is shut on Mon 15 Mar.', "B wanted this but won't be in town for it on Mon 15 Mar."]);
     const yes = item('rsvp', 'r.b', { idea: 'r', person: 'b', value: 'going', date: '2027-03-15' });
     assert.deepEqual(dayTrouble(toTrip([...base, i, vote, yes]), i, '2027-03-15').away, []);
+  });
+  it('deals out only ideas that still need a vote, and finds matches', () => {
+    const idea = (id: string, d: object = {}) => item('idea', id, { title: id, category: 'food', ...d });
+    const vote = (id: string, person: string, value = 'want') => item('vote', `${id}.${person}`, { idea: id, person, value });
+    const trip = toTrip([
+      ...base, idea('new'), idea('voted'), vote('voted', 'a'), idea('gone', { date: '2027-03-02' }), idea('talk', { category: 'event' }),
+      idea('soon', { date: '2027-03-08' }), idea('yes', { date: '2027-03-08' }), item('rsvp', 'yes.a', { idea: 'yes', person: 'a', value: 'going', date: '2027-03-08' }),
+    ]);
+    assert.deepEqual(toVote(trip, 'a', '2027-03-05').map((i) => i.id).sort(), ['new', 'soon']);
+    const both = toTrip([
+      ...base, idea('two'), vote('two', 'a'), vote('two', 'b'), idea('all'), vote('all', 'a'), vote('all', 'b'), vote('all', 'c'),
+      idea('mine'), vote('mine', 'a'), vote('mine', 'b', 'pass'), idea('theirs'), vote('theirs', 'b'), vote('theirs', 'c'),
+      idea('set', { date: '2027-03-08' }), vote('set', 'a'), vote('set', 'b'),
+    ]);
+    assert.deepEqual(matches(both, 'a').map((i) => i.id), ['all', 'two']);
+  });
+  it('gathers what friends said and changed by idea, since you last looked', () => {
+    const at = (h: number) => `2027-02-01T${String(h).padStart(2, '0')}:00:00Z`;
+    const idea = (id: string) => item('idea', id, { title: id, category: 'food' });
+    const by = (kind: string, id: string, who: string, h: number, d: object) => item(kind, id, { ...d, person: who, updatedBy: who, updatedAt: at(h) });
+    const trip = toTrip([
+      ...base, idea('ramen'), idea('sushi'), idea('bar'), idea('quiet'),
+      by('comment', 'c1', 'b', 5, { idea: 'ramen', text: 'old' }), by('comment', 'c2', 'b', 7, { idea: 'ramen', text: 'new' }), by('comment', 'c3', 'a', 8, { idea: 'ramen', text: 'mine' }),
+      by('vote', 'ramen.a', 'a', 1, { idea: 'ramen', value: 'want' }), by('vote', 'ramen.c', 'c', 7, { idea: 'ramen', value: 'want' }), by('vote', 'ramen.b', 'b', 7, { idea: 'ramen', value: 'pass' }),
+      // Not voted on yet, so who's keen stays a surprise for swiping.
+      by('vote', 'sushi.b', 'b', 9, { idea: 'sushi', value: 'want' }),
+    ]);
+    const log = [
+      { at: at(9), by: 'b', kind: 'idea' as const, id: 'bar', detail: 'now Fri 5 Mar 19:00' },
+      { at: at(8), by: 'b', kind: 'idea' as const, id: 'bar', detail: 'now Thu 4 Mar' },
+      { at: at(9), by: 'a', kind: 'idea' as const, id: 'quiet', detail: 'now Fri 5 Mar' },
+    ];
+    const news = catchUp(trip, log, 'a', () => at(6));
+    assert.deepEqual(news.map((n) => [n.idea.id, n.comments.map((c) => c.text), n.keen, n.change]), [
+      ['bar', [], [], 'now Fri 5 Mar 19:00'],
+      ['ramen', ['new'], ['c'], undefined],
+    ]);
+    // Reading one row clears it and nothing else.
+    assert.deepEqual(catchUp(trip, log, 'a', (id) => (id === 'bar' ? news[0].at : at(6))).map((n) => n.idea.id), ['ramen']);
+  });
+  it('keeps real changes in the log however much people swipe', () => {
+    const log = [...Array.from({ length: 200 }, () => ({ kind: 'vote' as const, n: 0 })), { kind: 'idea' as const, n: 1 }];
+    assert.deepEqual([recent(log).length, recent(log).at(-1)!.n], [81, 1]);
   });
   it('asks for days first', () => {
     assert.equal(nudges(toTrip(people), 'a', '2027-02-01')[0].key, 'days');

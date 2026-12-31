@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { long, WD } from '../lib/dates.ts';
 import { CATEGORIES, SLOTS, type Category, type Item } from '../lib/schema.ts';
-import { dayTrouble, bestDays, doubleBooked, going, lastDay, move, score, sortTime, votesFor } from '../lib/trip.ts';
+import { dayTrouble, bestDays, doubleBooked, going, lastDay, move, score, sortTime, toVote, votesFor } from '../lib/trip.ts';
 import { changed, newId, type Change } from './client.ts';
+import { Deck } from './Swipe.tsx';
 import { Badge, Badges, Field, Linked, PersonSelect, read, SaveForm, Sheet, useFormId, useNames, usePeople, useTrip } from './ui.tsx';
 
 type Idea = Item<'idea'>;
@@ -12,7 +13,7 @@ const VOTES = [
   { value: 'pass', label: 'Pass' },
 ] as const;
 
-const cat = (k: Category) => CATEGORIES.find((c) => c.key === k)!;
+export const cat = (k: Category) => CATEGORIES.find((c) => c.key === k)!;
 export const mapsUrl = (i: Idea) =>
   `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([i.title, i.area, 'Japan'].filter(Boolean).join(' '))}`;
 
@@ -37,7 +38,7 @@ export function VoteRow({ idea }: { idea: Idea }) {
   );
 }
 
-const facts = (i: Idea, dated = false) =>
+export const facts = (i: Idea, dated = false) =>
   [i.area, i.cost && '¥'.repeat(i.cost), !dated && i.slot && SLOTS.find((s) => s.key === i.slot)!.label, i.closed?.length && `Shut ${i.closed.map((d) => WD[d]).join(', ')}`].filter(Boolean).join(' · ');
 
 export const statusOf = (i: Idea) =>
@@ -51,8 +52,9 @@ export default function Ideas() {
   const { trip, me, today, openIdea } = useTrip();
   const [adding, setAdding] = useState(false);
   const [category, setCategory] = useState<Category | null>(null);
-  const [show, setShow] = useState<'open' | 'vote' | 'planned'>(() => (location.hash === '#vote' ? 'vote' : 'open'));
-  const waiting = trip.idea.filter((i) => i.category !== 'event' && votesFor(trip, i.id).waiting.includes(me!));
+  const waiting = toVote(trip, me!, today);
+  // Anything new to vote on comes first, one card at a time.
+  const [show, setShow] = useState<'open' | 'vote' | 'planned'>(() => (location.hash === '#vote' || waiting.length > 0 ? 'vote' : 'open'));
 
   const list = trip.idea
     .filter((i) => (show === 'planned' ? !!i.date : show === 'vote' ? waiting.includes(i) : !i.date))
@@ -69,7 +71,7 @@ export default function Ideas() {
       <div className="filters">
         <fieldset className="seg" aria-label="Show">
           <button type="button" aria-pressed={show === 'open'} onClick={() => setShow('open')}>No day yet</button>
-          <button type="button" aria-pressed={show === 'vote'} onClick={() => setShow('vote')}>Needs my vote{waiting.length > 0 && ` (${waiting.length})`}</button>
+          <button type="button" aria-pressed={show === 'vote'} onClick={() => setShow('vote')}>Swipe{waiting.length > 0 && ` (${waiting.length})`}</button>
           <button type="button" aria-pressed={show === 'planned'} onClick={() => setShow('planned')}>On the calendar</button>
         </fieldset>
         {used.length > 1 && (
@@ -80,9 +82,11 @@ export default function Ideas() {
         )}
       </div>
 
-      {list.length === 0 ? (
+      {show === 'vote' && trip.idea.length > 0 ? (
+        <Deck list={list} more={waiting.length - list.length} />
+      ) : list.length === 0 ? (
         <p className="empty">
-          {show === 'vote' ? "You've voted on everything." : show === 'planned' ? 'Nothing has a day yet. Open an idea to pick one.' : trip.idea.length ? 'Nothing here with that filter.' : 'Add the first place you want to eat, see or do. Everyone can vote on it.'}
+          {show === 'planned' ? 'Nothing has a day yet. Open an idea to pick one.' : trip.idea.length ? 'Nothing here with that filter.' : 'Add the first place you want to eat, see or do. Everyone can vote on it.'}
         </p>
       ) : (
         <ul className="ideas">

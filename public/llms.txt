@@ -12,7 +12,8 @@ There is nothing to install and usually nothing to sign in to.
    of kind "person". If they aren't there, offer to add them.
 3. Tell them what's planned and what's missing for them: the days they're in
    town, arrival and departure, a place to stay for every night, ideas they
-   haven't voted on, to-dos, and money they owe.
+   haven't voted on, to-dos, and money they owe. If they ask what's new, go idea
+   by idea: friends' recent comments and votes, and changes in `log`.
 4. Ask for what's missing, then save it.
 
 If you can open pages but can't send PUT requests, say so. Your user can type the

@@ -183,7 +183,7 @@ export interface Meta {
 export type Item<K extends Kind = Kind> = { [P in K]: { kind: P } & Meta & DataOf<P> }[K];
 
 /** Ids are plain slugs, except "belongs to" kinds, which join two with a dot. */
-const PAIRED: Kind[] = ['vote', 'rsvp', 'tick'];
+export const PAIRED: Kind[] = ['vote', 'rsvp', 'tick'];
 export function isValidId(kind: Kind, value: string): boolean {
   const slug = '[a-z0-9][a-z0-9-]{0,63}';
   return new RegExp(PAIRED.includes(kind) ? `^${slug}\\.${slug}$` : `^${slug}$`).test(value);
