@@ -26,6 +26,8 @@ export const json = (body: unknown, status = 200, headers: Record<string, string
  * before the first one is counted. Right answers are taken off again.
  */
 export async function guarded<T>(ctx: APIContext, name: string, check: () => Promise<T>, forgive = true): Promise<T> {
+  // Say what's wrong with a half-finished setup before anything else.
+  passcode();
   const store = getStore();
   const keys: [string, number][] = [[`ip:${ctx.clientAddress}`, MAX_TRIES], [`name:${sameName(name).slice(0, 80)}`, MAX_TRIES_NAME]];
   for (const [key, most] of keys) {
