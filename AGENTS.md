@@ -20,7 +20,7 @@ under `src/lib`, `src/components`, `src/pages` or `scripts`.
    push to `main` directly, because merging is publishing.
 4. **Leave other people's entries alone** unless your user asked for that
    change. Add a new file rather than editing a shared one where you can.
-5. **Assume everything here is public.** No confirmation numbers, room or door
+5. **Everything here is public.** No confirmation numbers, room or door
    codes, passport details, phone numbers, wallet addresses or private
    addresses — in files, commit messages or PRs. Don't add a teammate's travel
    details unless they agreed to it.

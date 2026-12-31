@@ -11,11 +11,10 @@ see [islanddao.org](https://islanddao.org/events/v6-japan-2027).
 ## Start here: point your agent at it
 
 You don't need to know the codebase, or how to code. Open Claude Code (or
-Codex, Cursor, whichever you use) and paste this, with the repo's URL and your
-own request:
+Codex, Cursor, whichever you use) and paste this, with your own request:
 
-> Clone `<this repo's URL>` and read AGENTS.md. I'm one of the people on this
-> trip. I'd like to **add a ramen place in Shinjuku called ___**. Make the
+> Clone https://github.com/J-a-m-e-s-o-n/islanddao-japan-2027
+> and read AGENTS.md. I'm one of the people on this trip. I'd like to **add a ramen place in Shinjuku called ___**. Make the
 > change on a new branch, run `pnpm check`, and open a pull request.
 
 Other things you can ask for:
@@ -49,9 +48,9 @@ agent that can use your GitHub account. To run the site yourself you also need
   green, and get someone else's OK first if it changes the shared plan.
 - **Merging publishes.** The site redeploys on every merge to `main`.
 
-### ⚠️ Treat this repo as public
+### ⚠️ This repo is public
 
-Don't commit confirmation numbers, room or door codes, passport details, phone
+Anyone can read every file, commit and pull request. Don't commit confirmation numbers, room or door codes, passport details, phone
 numbers, wallet addresses, or the address of a private rental. Git keeps history,
 so deleting something later doesn't remove it. Only add someone else's travel
 dates if they're fine with it.
@@ -149,12 +148,10 @@ the plan. The same check runs on every pull request.
 
 ## One-time setup (whoever owns the repo)
 
-1. Push the repo to GitHub and invite everyone under **Settings →
-   Collaborators**.
+1. Invite everyone under **Settings → Collaborators**.
 2. Turn on hosting: **Settings → Pages → Source → GitHub Actions**, then re-run
    the deploy workflow. The Pages URL and any custom domain are picked up
-   automatically. Pages on a *private* repo needs a paid GitHub plan, and the
-   published site is normally public even then.
+   automatically.
 3. Protect the plan: **Settings → Rules → Rulesets**, require a pull request
    and the `check` status on `main`.
 4. Optional: for real Google maps, add `PUBLIC_GOOGLE_MAPS_API_KEY` (secret) and
