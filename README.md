@@ -6,7 +6,7 @@ A shared trip planner for a few friends going to
 
 - **Days:** everyone marks when they're in town, and the days you're all there
   stand out.
-- **Ideas:** add restaurants, sights and day trips. Everyone swipes right for keen
+- **Ideas:** add restaurants, sights and day trips, with pictures. Everyone swipes right for keen
   or left for pass, the site says when you match, and it suggests the
   days when the people who are keen are around.
 - **Plan:** a shared calendar with who's coming and what's booked, which you can
@@ -20,7 +20,8 @@ only the code**, so please don't put names, plans or the site's address in it.
 
 ## I'm on the trip
 
-1. Open the site and pick your name, or add yourself.
+1. Open the site and create an account: your name and a password. If a friend
+   already added you, use the same name. Your phone then stays signed in.
 2. Go to **Days** and set when you're in town. Everything else builds on that.
 3. Vote on **Ideas**, and add your own.
 
@@ -34,8 +35,8 @@ Your agent can read and change the same live plan. In the site, open **Info**, t
 commands or call web addresses, like Claude Code. One that can only read pages can
 tell you what's planned but can't change it.
 
-If your site has a passcode, don't paste it into the chat. Then ask for things
-like:
+The message contains a key that acts as you, so only give it to your own agent.
+Changing your password cancels it. Then ask for things like:
 
 - "I'm in Tokyo March 3 to 15, maybe until the 17th."
 - "Find three good ramen places near Shibuya. I'll tell you which to add."
@@ -48,9 +49,9 @@ like:
    the build settings alone.
 2. In the project, open **Storage** and add **Upstash Redis**. The free plan is
    plenty for a small group. Connect it to the project.
-3. Optional: to put the trip behind a passcode, add `TRIP_PASSCODE` in
-   **Settings → Environment Variables**. At least 10 characters in plain English
-   letters, numbers or symbols. A few random words work well.
+3. Optional: to decide who can make an account, add a group code as
+   `TRIP_PASSCODE` in **Settings → Environment Variables**. At least 10 characters in
+   plain English letters, numbers or symbols. A few random words work well.
 4. **Redeploy**, so the settings take effect. Then open the site, join, and send
    your friends the address.
 
@@ -61,13 +62,15 @@ Variables" setting on, which is the default.
 **Good to know**
 
 - Preview deployments keep their own separate practice data.
-- Without `TRIP_PASSCODE`, anyone who has or guesses the address can see and
-  change everything. Adding or changing it and redeploying signs everyone out and
-  changes the calendar address.
-- **Info → Download a backup** saves everything as a file. Worth doing before the
+- Without `TRIP_PASSCODE`, anyone who has or guesses the address can make an
+  account and see everything. Changing it doesn't affect people who already have
+  one.
+- Somebody forgot their password? Any friend can give them a new one from **Info →
+  People**.
+- **Info → Download a backup** saves everything except uploaded pictures and
+  passwords as a file. Worth doing before the
   trip.
-- Everyone who gets in can see and change everything. There are no separate
-  accounts, so keep door codes, passport details and wallet addresses out of it.
+- Everyone with an account can see and change everything, so keep door codes, passport details and wallet addresses out of it.
 
 ## Working on the site
 

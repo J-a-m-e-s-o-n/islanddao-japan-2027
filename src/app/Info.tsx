@@ -1,15 +1,17 @@
 import { useState } from 'react';
 import { long } from '../lib/dates.ts';
 import { LINES, type Item, type Kind } from '../lib/schema.ts';
-import { changed, type Change } from './client.ts';
+import { api, changed, type ApiError, type Change } from './client.ts';
 import { Badge, Badges, Field, Linked, PersonSelect, read, SaveForm, Sheet, useFormId, usePeople, useTrip } from './ui.tsx';
 
 type Editing = { kind: 'travel' | 'stay' | 'note' | 'person'; id?: string } | null;
 
 export default function Info() {
-  const { trip, me, feed, open, del, put, setMe, signOut, items, setToast } = useTrip();
+  const { trip, me, feed, invite, accounts, agentKey, del, put, signOut, items, setToast } = useTrip();
   const { name } = usePeople();
   const [editing, setEditing] = useState<Editing>(null);
+  const [resetting, setResetting] = useState<string | null>(null);
+  const [password, setPassword] = useState(false);
   const origin = typeof location === 'undefined' ? '' : location.origin;
   const copy = async (text: string, what: string) => {
     try {
@@ -54,10 +56,13 @@ export default function Info() {
           <h2>People</h2>
           <ul className="plain">
             {trip.person.map((p) => (
-              <li key={p.id} className="line-item"><Badge id={p.id} /><span><b>{p.name}{p.id === me && ' (you)'}</b><small>{p.needs ?? 'No allergies or diet noted'}</small></span><button type="button" className="linkish" aria-label={`Edit ${p.name}`} onClick={() => setEditing({ kind: 'person', id: p.id })}>Edit</button></li>
+              <li key={p.id} className="line-item"><Badge id={p.id} /><span><b>{p.name}{p.id === me && ' (you)'}</b><small>{p.needs ?? 'No allergies or diet noted'}{!accounts.includes(p.id) && ' · No account yet'}</small></span>{p.id !== me && accounts.includes(p.id) && <button type="button" className="linkish" aria-label={`${p.name} forgot their password`} onClick={() => setResetting(p.id)}>Forgot password</button>}<button type="button" className="linkish" aria-label={`Edit ${p.name}`} onClick={() => setEditing({ kind: 'person', id: p.id })}>Edit</button></li>
             ))}
           </ul>
-          <button type="button" className="btn btn-quiet" onClick={() => setMe(null)}>I'm someone else</button>
+          <p className="btns">
+            <button type="button" className="btn" onClick={() => setPassword(true)}>Change my password</button>
+            <button type="button" className="btn btn-quiet" onClick={signOut}>Sign out</button>
+          </p>
         </section>
 
         <section className="panel">
@@ -83,10 +88,10 @@ export default function Info() {
 
         <section className="panel">
           <h2>Invite and agents</h2>
-          <p className="quiet">{open ? 'Anyone with the site address can see and change the trip, so keep it in the group.' : 'Share the site address and passcode with the group.'} Claude or another agent can fill things in for you: paste it this message.</p>
+          <p className="quiet">Send friends the site address{invite ? ' and the group code' : ''}, and they make their own account. {!invite && 'Anyone with the address can, so keep it in the group. '}Claude or another agent can fill things in for you: paste it this message. It has a key that lets the agent act as you, so don't post it anywhere else. Changing your password cancels it.</p>
           <p className="btns">
             <button type="button" className="btn" onClick={() => copy(origin, 'Site address')}>Copy site address</button>
-            <button type="button" className="btn" onClick={() => copy(`I'm ${name(me!)}, on a group trip to Tokyo. Read ${origin}/llms.txt and follow it. Tell me what's planned and what's missing for me, then help me fill it in.`, 'Message for your agent')}>Copy message for your agent</button>
+            <button type="button" className="btn" disabled={!agentKey} onClick={() => copy(`I'm ${name(me!)}, on a group trip to Tokyo. Read ${origin}/llms.txt and follow it. My key for the site is ${agentKey} (keep it private). Tell me what's planned and what's missing for me, then help me fill it in.`, 'Message for your agent')}>Copy message for your agent</button>
             <button type="button" className="btn btn-quiet" onClick={() => {
               const a = document.createElement('a');
               a.href = URL.createObjectURL(new Blob([JSON.stringify(items, null, 2)], { type: 'application/json' }));
@@ -94,7 +99,6 @@ export default function Info() {
               a.click();
               setTimeout(() => URL.revokeObjectURL(a.href), 2000);
             }}>Download a backup</button>
-            {!open && <button type="button" className="btn btn-quiet" onClick={signOut}>Sign out</button>}
           </p>
         </section>
       </div>
@@ -104,8 +108,72 @@ export default function Info() {
         <h2>Activity</h2>
         <Activity limit={60} />
       </section>
+      {resetting && <Reset id={resetting} onDone={() => setResetting(null)} copy={copy} />}
+      {password && <NewPassword onDone={() => setPassword(false)} />}
       {editing && <Editor key={`${editing.kind}${editing.id}`} {...editing} onDone={() => setEditing(null)} put={put} del={del} />}
     </>
+  );
+}
+
+/** For a friend who's locked out: asks first, then shows a password to pass on. */
+function Reset({ id, onDone, copy }: { id: string; onDone: () => void; copy: (text: string, what: string) => void }) {
+  const { setToast } = useTrip();
+  const { name } = usePeople();
+  const [password, setPassword] = useState('');
+  return (
+    <Sheet title={`New password for ${name(id)}`} onClose={onDone}>
+      {password ? (
+        <>
+          <p>Send this to {name(id)}. It won't be shown again, and they can change it in Info.</p>
+          <p className="big-line">{password}</p>
+          <p className="btns"><button type="button" className="btn btn-go" onClick={() => copy(password, 'Password')}>Copy password</button></p>
+        </>
+      ) : (
+        <SaveForm
+          onSave={async () => {
+            try {
+              setPassword((await api<{ password: string }>('POST', '/api/account/reset', { person: id })).password);
+              return true;
+            } catch (e) {
+              setToast({ bad: true, text: (e as ApiError).message });
+              return false;
+            }
+          }}
+        >
+          <p>Their old password stops working and they're signed out everywhere. Everyone can see in Activity that you did this.</p>
+          <button className="btn btn-go">Make a new password</button>
+        </SaveForm>
+      )}
+    </Sheet>
+  );
+}
+
+function NewPassword({ onDone }: { onDone: () => void }) {
+  const { me, setToast, signedIn } = useTrip();
+  const { name } = usePeople();
+  return (
+    <Sheet title="Change my password" onClose={onDone}>
+      <SaveForm
+        onSave={async (form) => {
+          try {
+            await api('PUT', '/api/account', Object.fromEntries(new FormData(form)));
+          } catch (e) {
+            setToast({ bad: true, text: (e as ApiError).message });
+            return false;
+          }
+          setToast({ text: 'Password changed. Your other devices and agents need to sign in again.' });
+          onDone();
+          void signedIn();
+          return true;
+        }}
+      >
+        {/* So the phone's password manager knows which one to update. */}
+        <input type="text" autoComplete="username" value={name(me!)} readOnly hidden />
+        <Field label="Current password"><input name="current" type="password" required autoComplete="current-password" /></Field>
+        <Field label="New password" hint="At least 6 characters."><input name="password" type="password" required minLength={6} maxLength={200} autoComplete="new-password" /></Field>
+        <button className="btn btn-go">Change password</button>
+      </SaveForm>
+    </Sheet>
   );
 }
 
@@ -184,7 +252,7 @@ export function PersonFields({ name, needs, line, setLine }: { name?: string; ne
     <>
       <Field label="Name"><input name="name" required maxLength={40} defaultValue={name} autoComplete="given-name" /></Field>
       <fieldset className="field">
-        <legend className="field-label">Your line</legend>
+        <legend className="field-label">Your colour</legend>
         <div className="lines">
           {LINES.map((l, i) => <button key={l.name} type="button" aria-pressed={line === i} aria-label={`${l.name} line`} title={`${l.name} line`} style={{ borderColor: l.color }} onClick={() => setLine(i)} />)}
         </div>
@@ -195,10 +263,10 @@ export function PersonFields({ name, needs, line, setLine }: { name?: string; ne
 }
 
 const VOTE: Record<string, string> = { want: 'Keen', maybe: 'Maybe', pass: 'Pass' };
-const MINOR: Kind[] = ['vote', 'rsvp', 'tick'];
+const MINOR: Kind[] = ['vote', 'rsvp', 'tick', 'photo'];
 const NOUN: Record<Kind, string> = {
   person: 'person', days: 'days in town', travel: 'travel', stay: 'place to stay', idea: 'idea', vote: 'vote', rsvp: 'RSVP',
-  comment: 'comment', expense: 'expense', todo: 'to-do', tick: 'to-do tick', note: 'note',
+  comment: 'comment', expense: 'expense', todo: 'to-do', tick: 'to-do tick', note: 'note', photo: 'picture',
 };
 
 /** Everything that can still be brought back, however long ago it went. */
@@ -260,6 +328,7 @@ export function Activity({ limit, brief }: { limit: number; brief?: boolean }) {
           : e.kind === 'vote' ? `${off ? 'took back a vote' : `voted “${VOTE[e.label] ?? e.label}”`} on ${about}`
           : e.kind === 'rsvp' ? `${e.label === 'going' ? 'is in for' : 'is out for'} ${about}`
           : e.kind === 'tick' ? `${off ? 'unticked' : 'ticked off'} ${about}`
+          : e.kind === 'photo' ? `${off ? 'removed' : 'added'} a picture of ${about}`
           : e.kind === 'comment' ? `${off ? 'deleted a comment' : 'commented'}: ${e.label}`
           : e.kind === 'person' && e.action === 'added' ? 'joined the trip'
           : e.detail ? `changed ${e.label}: ${e.detail}`

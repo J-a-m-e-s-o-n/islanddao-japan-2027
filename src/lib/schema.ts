@@ -162,8 +162,19 @@ const tick = z.object({ todo: id, person: id });
 
 const note = z.object({ title: text(120), text: text(4000).optional(), link: link.optional() });
 
+/**
+ * A picture of an idea. id = `<idea>.<anything>`. One item each, so two people
+ * adding pictures at once can't lose one. `src` goes into an <img>: an https
+ * address, or one uploaded here. `link` is the page it came from.
+ */
+const photo = z.object({
+  idea: id,
+  src: z.string().trim().max(1000).refine((s) => /^\/api\/photo\/[a-f0-9]{18}$/.test(s) || (/^https:\/\//i.test(s) && URL.canParse(s)), 'must be an https:// address of a picture'),
+  link: link.optional(),
+});
+
 export const SCHEMAS = {
-  person, days, travel, stay, idea, vote, rsvp, comment, expense, todo, tick, note,
+  person, days, travel, stay, idea, vote, rsvp, comment, expense, todo, tick, note, photo,
 } as const;
 export type Kind = keyof typeof SCHEMAS;
 export const KINDS = Object.keys(SCHEMAS) as Kind[];
@@ -183,7 +194,7 @@ export interface Meta {
 export type Item<K extends Kind = Kind> = { [P in K]: { kind: P } & Meta & DataOf<P> }[K];
 
 /** Ids are plain slugs, except "belongs to" kinds, which join two with a dot. */
-export const PAIRED: Kind[] = ['vote', 'rsvp', 'tick'];
+export const PAIRED: Kind[] = ['vote', 'rsvp', 'tick', 'photo'];
 export function isValidId(kind: Kind, value: string): boolean {
   const slug = '[a-z0-9][a-z0-9-]{0,63}';
   return new RegExp(PAIRED.includes(kind) ? `^${slug}\\.${slug}$` : `^${slug}$`).test(value);

@@ -1,10 +1,14 @@
-import { join, leave, route } from '../../server/auth.ts';
+import { signIn } from '../../server/accounts.ts';
+import { bodyOf, guarded, leave, ours, remember, route } from '../../server/auth.ts';
+import { getStore } from '../../server/config.ts';
 
 export const prerender = false;
 
+/** Signs in with a name and password. */
 export const POST = route(async (ctx) => {
-  const body = (await ctx.request.json().catch(() => null)) as { passcode?: unknown } | null;
-  return join(ctx, typeof body?.passcode === 'string' ? body.passcode.slice(0, 200) : '');
+  ours(ctx);
+  const { name = '', password = '' } = await bodyOf(ctx);
+  return remember(ctx, await guarded(ctx, name, () => signIn(getStore(), name, password)));
 });
 
 export const DELETE = route(async (ctx) => leave(ctx));

@@ -14,11 +14,17 @@ export interface LogEntry {
 }
 interface Snapshot {
   rev: number;
+  /** Whose account this is. */
+  me: string;
   items: Item[];
   log: LogEntry[];
   feed: string;
-  /** No passcode: anyone with the address is in. */
-  open?: boolean;
+  /** Who has an account. The rest were added by a friend. */
+  accounts: string[];
+  /** Lets this person's agent in. Not kept on the device. */
+  key: string;
+  /** Making an account takes the group code. */
+  invite?: boolean;
 }
 export interface Toast {
   text: string;
@@ -29,7 +35,6 @@ export interface Toast {
 }
 
 const CACHE = 'islanddao-trip-cache-v1';
-const ME = 'islanddao-trip-me';
 const OUT = 'islanddao-trip-signed-out';
 const POLL_MS = 12_000;
 
@@ -50,14 +55,13 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(method: string, path: string, body?: unknown, me?: string | null): Promise<T> {
+export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch(path, {
       method,
       headers: {
         'x-trip': '1',
-        ...(me ? { 'x-trip-person': me } : {}),
         ...(method === 'GET' ? {} : { 'content-type': 'application/json' }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -72,6 +76,19 @@ export async function api<T>(method: string, path: string, body?: unknown, me?: 
   // Cut off part-way: treat it like no answer, not like an empty one.
   if (!data) throw new ApiError(0, "Couldn't reach the server.");
   return data as T;
+}
+
+/** Stores a picture and answers with its address here. */
+export async function upload(picture: Blob): Promise<string> {
+  let res: Response;
+  try {
+    res = await fetch('/api/photo', { method: 'POST', headers: { 'x-trip': '1', 'content-type': picture.type }, body: picture, signal: AbortSignal.timeout(45_000) });
+  } catch {
+    throw new ApiError(0, "Couldn't reach the server.");
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.src) throw new ApiError(res.status, data?.error ?? `The server answered ${res.status}.`);
+  return data.src;
 }
 
 /** Readable ids, so an agent looking at the raw data can follow it. */
@@ -115,13 +132,10 @@ export function useTripData() {
   const [phase, setPhase] = useState<Phase>('loading');
   const [problem, setProblem] = useState('');
   const [offline, setOffline] = useState(false);
-  const [me, setMeState] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
 
   const snapRef = useRef(snap);
   snapRef.current = snap;
-  const meRef = useRef(me);
-  meRef.current = me;
   /** Writes in flight, and a counter that moves on every local change. */
   const writing = useRef(0);
   const edits = useRef(0);
@@ -165,7 +179,7 @@ export function useTripData() {
       if (!next.items || at !== edits.current || writing.current > 0) return;
       distrust.current = false;
       setSnap(next as Snapshot);
-      stored.set(CACHE, JSON.stringify(next));
+      stored.set(CACHE, JSON.stringify({ ...next, key: '' }));
     } catch (e) {
       if (mine !== session.current) return;
       const err = e as ApiError;
@@ -177,12 +191,12 @@ export function useTripData() {
   }, [lock]);
 
   useEffect(() => {
-    setMeState(stored.get(ME));
     // Show the last copy straight away and update it when the server answers,
     // so a weak signal never means staring at a loading message.
     try {
       const cached = JSON.parse(stored.get(CACHE) ?? 'null') as Snapshot | null;
-      if (cached?.items) {
+      // One from before there were accounts doesn't say whose it is.
+      if (cached?.items && cached.me) {
         snapRef.current = cached;
         distrust.current = true;
         setSnap(cached);
@@ -268,21 +282,21 @@ export function useTripData() {
   );
 
   const put = useCallback(
-    <K extends Kind>(kind: K, id: string, change: Change<K>, as?: string): Promise<boolean> => {
+    <K extends Kind>(kind: K, id: string, change: Change<K>): Promise<boolean> => {
       if (Object.keys(change).length === 0) return Promise.resolve(true);
       const now = new Date().toISOString();
       return send(
         `${kind}:${id}`,
         (cur) => {
           const next: Record<string, unknown> = {
-            createdAt: now, createdBy: meRef.current ?? undefined, ...cur, ...change,
+            createdAt: now, createdBy: snapRef.current?.me, ...cur, ...change,
             ...(kind === 'days' ? { days: mergeDays((cur as Item<'days'> | undefined)?.days, (change as Change<'days'>).days) } : {}),
             kind, id, updatedAt: now, deletedAt: undefined,
           };
           for (const k of Object.keys(next)) if (next[k] === null || next[k] === undefined) delete next[k];
           return next as unknown as Item;
         },
-        async () => (await api<{ item: Item }>('PUT', `/api/items/${kind}/${id}`, change, as ?? meRef.current)).item
+        async () => (await api<{ item: Item }>('PUT', `/api/items/${kind}/${id}`, change)).item
       );
     },
     [send]
@@ -293,7 +307,7 @@ export function useTripData() {
       send(
         `${kind}:${id}`,
         (cur) => cur && ({ ...cur, deletedAt: undefined } as Item),
-        async () => (await api<{ item: Item }>('PUT', `/api/items/${kind}/${id}?restore=1`, {}, meRef.current)).item
+        async () => (await api<{ item: Item }>('PUT', `/api/items/${kind}/${id}?restore=1`, {})).item
       ),
     [send]
   );
@@ -303,7 +317,7 @@ export function useTripData() {
       const ok = await send(
         `${kind}:${id}`,
         (cur) => cur && ({ ...cur, deletedAt: new Date().toISOString() } as Item),
-        async () => (await api('DELETE', `/api/items/${kind}/${id}`, {}, meRef.current), null)
+        async () => (await api('DELETE', `/api/items/${kind}/${id}`, {}), null)
       );
       if (ok && label) setToast({ text: `Deleted ${label}.`, undo: () => void restore(kind, id) });
       return ok;
@@ -313,20 +327,16 @@ export function useTripData() {
 
   const erase = useCallback(
     (kind: Kind, id: string) =>
-      send(`${kind}:${id}`, () => undefined, async () => (await api('DELETE', `/api/items/${kind}/${id}?erase=1`, {}, meRef.current), null)),
+      send(`${kind}:${id}`, () => undefined, async () => (await api('DELETE', `/api/items/${kind}/${id}?erase=1`, {}), null)),
     [send]
   );
 
-  /** After the right passcode: any earlier sign-out is over. */
+  /** After signing in: any earlier sign-out is over. */
   const signedIn = useCallback(() => {
     stored.set(OUT, null);
+    distrust.current = true;
     return refresh();
   }, [refresh]);
-
-  const setMe = useCallback((id: string | null) => {
-    stored.set(ME, id);
-    setMeState(id);
-  }, []);
 
   const signOut = useCallback(async () => {
     stored.set(OUT, '1');
@@ -338,8 +348,8 @@ export function useTripData() {
   const trip = useMemo(() => toTrip(snap?.items ?? []), [snap?.items]);
 
   return {
-    phase, problem, offline, trip, items: snap?.items ?? [], log: snap?.log ?? [], feed: snap?.feed ?? '', open: snap?.open ?? false,
-    me, setMe, put, del, restore, erase, refresh, signedIn, signOut, toast, setToast,
+    phase, problem, offline, trip, items: snap?.items ?? [], log: snap?.log ?? [], feed: snap?.feed ?? '', invite: snap?.invite ?? false,
+    accounts: snap?.accounts ?? [], agentKey: snap?.key ?? '', me: snap?.me ?? null, put, del, restore, erase, refresh, signedIn, signOut, toast, setToast,
   };
 }
 
