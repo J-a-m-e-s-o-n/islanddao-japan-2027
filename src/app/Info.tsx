@@ -83,9 +83,10 @@ export default function Info() {
 
         <section className="panel">
           <h2>Invite and agents</h2>
-          <p className="quiet">{open ? 'Anyone with the site address can see and change the trip, so keep it in the group.' : 'Share the site address and passcode with the group.'} To let Claude or another agent edit the plan, point it at the repo's AGENTS.md.</p>
+          <p className="quiet">{open ? 'Anyone with the site address can see and change the trip, so keep it in the group.' : 'Share the site address and passcode with the group.'} Claude or another agent can fill things in for you: paste it this message.</p>
           <p className="btns">
             <button type="button" className="btn" onClick={() => copy(origin, 'Site address')}>Copy site address</button>
+            <button type="button" className="btn" onClick={() => copy(`I'm ${name(me!)}, on a group trip to Tokyo. Read ${origin}/llms.txt and follow it. Tell me what's planned and what's missing for me, then help me fill it in.`, 'Message for your agent')}>Copy message for your agent</button>
             <button type="button" className="btn btn-quiet" onClick={() => {
               const a = document.createElement('a');
               a.href = URL.createObjectURL(new Blob([JSON.stringify(items, null, 2)], { type: 'application/json' }));

@@ -8,13 +8,14 @@ const photo = await getImage({ src: tokyo, width: 1600, format: 'webp', quality:
 ---
 
 {/* One static page. It holds no trip data at all: everything comes from the
-    API, after the passcode. */}
+    API. Agents that can't run it are pointed at /llms.txt. */}
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>IslandDAO Japan 2027</title>
-    <meta name="description" content="Our group's trip planner." />
+    <meta name="description" content="Our group's trip planner. AI agents: read /llms.txt on this site." />
+    <link rel="alternate" type="text/plain" href="/llms.txt" title="Instructions for AI agents" />
     <meta name="robots" content="noindex, nofollow" />
     <meta name="theme-color" content="#14181b" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
@@ -28,6 +29,6 @@ const photo = await getImage({ src: tokyo, width: 1600, format: 'webp', quality:
     <App client:only="react">
       <p slot="fallback" class="center quiet">Loading the trip…</p>
     </App>
-    <noscript><p class="center">The planner needs JavaScript.</p></noscript>
+    <noscript><p class="center">The planner needs JavaScript. AI agents: follow the instructions at <a href="/llms.txt">/llms.txt</a>.</p></noscript>
   </body>
 </html>

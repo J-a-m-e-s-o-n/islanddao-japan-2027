@@ -97,7 +97,7 @@ if (who) {
   if (hits.length > 1) fail(`Two people are called ${who}. Set TRIP_ME to an id: ${hits.map((p) => p.id).join(', ')}`);
   me = hits[0];
 }
-const needMe = () => me ?? fail(`${who ? `Nobody called "${who}" is on the trip.` : 'TRIP_ME is not set in .env.'} People: ${names(trip.person.map((p) => p.id))}. Join on the website first.`);
+const needMe = () => me ?? fail(`${who ? `Nobody called "${who}" is on the trip.` : 'TRIP_ME is not set in .env.'} People: ${names(trip.person.map((p) => p.id))}. Join on the website, or add yourself: pnpm trip set person new name=... line=0`);
 const find = (kind, q) => {
   if (!q) fail(`Which ${kind}?`);
   const exact = trip[kind].find((i) => i.id === q);

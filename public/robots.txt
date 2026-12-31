@@ -1,2 +1,8 @@
+# Agents acting for one of us may read the site. Search engines and crawlers may not.
+User-agent: Claude-User
+User-agent: ChatGPT-User
+User-agent: Perplexity-User
+Allow: /
+
 User-agent: *
 Disallow: /

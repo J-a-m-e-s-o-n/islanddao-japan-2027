@@ -27,15 +27,13 @@ the last copy it loaded, but changes need a connection.
 
 ### Use your own Claude (or another agent)
 
-Your agent can read and change the same live plan. Paste this:
+Your agent can read and change the same live plan. In the site, open **Info**, tap
+**Copy message for your agent**, and paste it. The agent has to be able to run
+commands or call web addresses, like Claude Code. One that can only read pages can
+tell you what's planned but can't change it.
 
-> Clone https://github.com/J-a-m-e-s-o-n/islanddao-japan-2027 and follow
-> AGENTS.md to set up. I'm on this trip. Tell me what's planned and what's
-> waiting on me.
-
-It will need the site address and your name. If your site has a passcode, type it
-into the file called `.env` yourself instead of pasting it into the chat. Then ask
-for things like:
+If your site has a passcode, don't paste it into the chat. Then ask for things
+like:
 
 - "I'm in Tokyo March 3 to 15, maybe until the 17th."
 - "Find three good ramen places near Shibuya. I'll tell you which to add."
