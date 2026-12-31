@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { long, WD } from '../lib/dates.ts';
 import { CATEGORIES, SLOTS, type Category, type Item } from '../lib/schema.ts';
 import { dayTrouble, bestDays, doubleBooked, going, lastDay, move, photosOf, score, sortTime, toVote, votesFor } from '../lib/trip.ts';
-import { changed, newId, type Change } from './client.ts';
+import { changed, newId, upload, type Change } from './client.ts';
 import { Gallery, Photo, photoId, PhotoPicker } from './Photos.tsx';
 import { Deck } from './Swipe.tsx';
 import { Badge, Badges, Field, Linked, PersonSelect, read, SaveForm, Sheet, useFormId, useNames, usePeople, useTrip } from './ui.tsx';
@@ -52,7 +52,10 @@ export const whenOf = (i: Idea) =>
 export default function Ideas() {
   const { trip, me, today, openIdea } = useTrip();
   const [adding, setAdding] = useState(false);
-  const [category, setCategory] = useState<Category | null>(null);
+  const [wanted, setCategory] = useState<Category | null>(null);
+  const used = CATEGORIES.filter((c) => trip.idea.some((i) => i.category === c.key));
+  // The last idea of a kind can go while it's picked, and its choice with it.
+  const category = used.length > 1 && used.some((c) => c.key === wanted) ? wanted : null;
   const waiting = toVote(trip, me!, today);
   // Anything new to vote on comes first, one card at a time.
   const [show, setShow] = useState<'open' | 'vote' | 'planned'>(() => (location.hash === '#vote' || waiting.length > 0 ? 'vote' : 'open'));
@@ -61,7 +64,6 @@ export default function Ideas() {
     .filter((i) => (show === 'planned' ? !!i.date : show === 'vote' ? waiting.includes(i) : !i.date))
     .filter((i) => !category || i.category === category)
     .sort((a, b) => (show === 'planned' ? Number(lastDay(a)! < today) - Number(lastDay(b)! < today) || (a.date! + sortTime(a)).localeCompare(b.date! + sortTime(b)) : score(trip, b.id) - score(trip, a.id) || b.createdAt.localeCompare(a.createdAt)));
-  const used = CATEGORIES.filter((c) => trip.idea.some((i) => i.category === c.key));
 
   return (
     <>
@@ -84,7 +86,7 @@ export default function Ideas() {
       </div>
 
       {show === 'vote' && trip.idea.length > 0 ? (
-        <Deck list={list} more={waiting.length - list.length} />
+        <Deck key={category} list={list} more={waiting.length - list.length} />
       ) : list.length === 0 ? (
         <p className="empty">
           {show === 'planned' ? 'Nothing has a day yet. Open an idea to pick one.' : trip.idea.length ? 'Nothing here with that filter.' : 'Add the first place you want to eat, see or do. Everyone can vote on it.'}
@@ -118,10 +120,20 @@ export function IdeaForm({ idea: now, date, onDone }: { idea?: Idea; date?: stri
   // As it was when the form opened, whatever friends do to it meanwhile.
   const [idea] = useState(now);
   const formId = useFormId(idea?.id);
-  const { trip, me, put } = useTrip();
+  const { trip, me, put, setToast } = useTrip();
   const [title, setTitle] = useState(idea?.title ?? '');
   const [book, setBook] = useState(!!idea?.needsBooking);
-  const [pictures, setPictures] = useState<string[]>([]);
+  /** `src` shows it. The ones off this device are sent when the idea is. */
+  const [pictures, setPictures] = useState<{ src: string; blob?: Blob }[]>([]);
+  const [shrinking, setShrinking] = useState(false);
+  const sent = useRef(new Map<Blob, string>());
+  const held = useRef(pictures);
+  held.current = pictures;
+  useEffect(() => () => held.current.forEach((x) => x.blob && URL.revokeObjectURL(x.src)), []);
+  const drop = (src: string) => {
+    if (src.startsWith('blob:')) URL.revokeObjectURL(src);
+    setPictures((p) => p.filter((x) => x.src !== src));
+  };
   const words = title.trim().toLowerCase();
   const twin = !idea && words.length > 3 && trip.idea.find((i) => i.title.toLowerCase().includes(words) || words.includes(i.title.toLowerCase()));
 
@@ -139,8 +151,19 @@ export function IdeaForm({ idea: now, date, onDone }: { idea?: Idea; date?: stri
           ...(date ? { date } : {}),
         } as Change<'idea'>;
         const id = formId(v.title);
+        // Pictures first: if one won't go, the form is still here to try again.
+        const addresses: string[] = [];
+        for (const { src, blob } of pictures) {
+          try {
+            if (blob && !sent.current.has(blob)) sent.current.set(blob, await upload(blob));
+            addresses.push(blob ? sent.current.get(blob)! : src);
+          } catch (e) {
+            setToast({ bad: true, text: `Not added yet: a picture didn't upload. ${(e as Error).message} Try again, or take it off.` });
+            return false;
+          }
+        }
         if (!(await put('idea', id, changed(idea, change)))) return false;
-        for (const src of pictures) void put('photo', photoId(id, src), { idea: id, src });
+        for (const src of addresses) void put('photo', photoId(id, src), { idea: id, src });
         // Suggesting something counts as being keen on it.
         if (!idea && v.category !== 'event') void put('vote', `${id}.${me}`, { idea: id, person: me!, value: 'want' });
         onDone();
@@ -154,8 +177,12 @@ export function IdeaForm({ idea: now, date, onDone }: { idea?: Idea; date?: stri
       {/* An idea that exists has its pictures in its own sheet. */}
       {!idea && (
         <div className="field">
-          {pictures.length > 0 && <ul className="picked">{pictures.map((src) => <li key={src}><Photo src={src} /><button type="button" aria-label="Remove this picture" onClick={() => setPictures((p) => p.filter((x) => x !== src))}>×</button></li>)}</ul>}
-          <PhotoPicker onAdd={(src) => setPictures((p) => (p.includes(src) ? p : [...p, src]))} />
+          {pictures.length > 0 && <ul className="picked">{pictures.map(({ src }) => <li key={src}><Photo src={src} /><button type="button" aria-label="Remove this picture" onClick={() => drop(src)}>×</button></li>)}</ul>}
+          <PhotoPicker
+            onAdd={(src) => setPictures((p) => (p.some((x) => x.src === src) ? p : [...p, { src }]))}
+            onHold={(blob) => setPictures((p) => [...p, { src: URL.createObjectURL(blob), blob }])}
+            onBusy={setShrinking}
+          />
         </div>
       )}
       <div className="row">
@@ -192,7 +219,7 @@ export function IdeaForm({ idea: now, date, onDone }: { idea?: Idea; date?: stri
       </fieldset>
       <label className="tickbox"><input type="checkbox" checked={book} onChange={(e) => setBook(e.target.checked)} /> Needs booking ahead</label>
       {book && <Field label="Book by" hint="It turns up under “Waiting on you” a week before."><input type="date" name="bookBy" defaultValue={idea?.bookBy} /></Field>}
-      <button className="btn btn-go">{idea ? 'Save changes' : date ? `Add to ${long(date)}` : 'Add idea'}</button>
+      <button className="btn btn-go" disabled={shrinking}>{shrinking ? 'Getting pictures ready…' : idea ? 'Save changes' : date ? `Add to ${long(date)}` : 'Add idea'}</button>
     </SaveForm>
   );
 }
