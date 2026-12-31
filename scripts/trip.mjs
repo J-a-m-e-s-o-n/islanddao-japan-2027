@@ -39,7 +39,7 @@ Anything else
   restore <kind> <id>
 
 <idea> and <to-do> can be an id or part of the title.
-Set TRIP_URL, TRIP_PASSCODE and TRIP_ME in .env (see .env.example).`;
+Set TRIP_URL and TRIP_ME in .env (see .env.example), and TRIP_PASSCODE if the site has one.`;
 
 const fail = (msg) => {
   console.error(`✗ ${msg}`);
@@ -63,8 +63,8 @@ if (cmd === 'fields') {
   console.log(`\nidea.category: ${CATEGORIES.map((c) => c.key).join(' ')}\nidea.slot: ${SLOTS.map((s) => s.key).join(' ')}\nidea.closed: weekdays, 0 = Sunday, e.g. closed=1,2\ntodo.who: a person id, or "each" for everyone separately`);
   process.exit(0);
 }
-if (!base || !code) fail('Set TRIP_URL and TRIP_PASSCODE in .env first. See .env.example.');
-if (!/^https:\/\//.test(base) && !/^http:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(base)) fail('TRIP_URL must start with https://, or the passcode would be sent unprotected.');
+if (!base) fail('Set TRIP_URL in .env first. See .env.example.');
+if (!/^https:\/\//.test(base) && !/^http:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(base)) fail('TRIP_URL must start with https://, or the trip would be sent unprotected.');
 
 let me;
 async function call(method, path, body) {
@@ -74,7 +74,7 @@ async function call(method, path, body) {
       method,
       // A redirect could hand the passcode to another site.
       redirect: 'error',
-      headers: { authorization: `Bearer ${code}`, 'content-type': 'application/json', ...(me ? { 'x-trip-person': me.id } : {}) },
+      headers: { ...(code ? { authorization: `Bearer ${code}` } : {}), 'content-type': 'application/json', ...(me ? { 'x-trip-person': me.id } : {}) },
       body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
     });
   } catch (e) {

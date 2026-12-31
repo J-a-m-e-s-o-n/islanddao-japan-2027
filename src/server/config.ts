@@ -4,18 +4,18 @@ import { fileStore, redisStore, type Store } from './store.ts';
 
 export class SetupError extends Error {}
 
-const DEV_PASSCODE = 'tokyo-dev';
 export const MIN_PASSCODE = 10;
 
-/** The group's shared code. Missing or guessable in production = locked shut. */
-export function passcode(): string {
+/**
+ * The group's shared code, or null when none is set: then the site is open to
+ * anyone with the address. One that's set but guessable locks it shut, because
+ * whoever set it thinks it's protecting something.
+ */
+export function passcode(): string | null {
   const code = getSecret('TRIP_PASSCODE')?.trim();
-  if (import.meta.env.DEV && !code) return DEV_PASSCODE;
-  if (!code) {
-    throw new SetupError('TRIP_PASSCODE is not set. Add it in Vercel → Settings → Environment Variables, then redeploy.');
-  }
+  if (!code) return null;
   if (!import.meta.env.DEV && code.length < MIN_PASSCODE) {
-    throw new SetupError(`TRIP_PASSCODE is too short to protect a public site. Use at least ${MIN_PASSCODE} characters, then redeploy.`);
+    throw new SetupError(`TRIP_PASSCODE is too short to protect a public site. Use at least ${MIN_PASSCODE} characters, or remove it to leave the site open, then redeploy.`);
   }
   // It travels in an HTTP header, which can't carry anything else.
   if (!/^[\x20-\x7e]+$/.test(code)) {

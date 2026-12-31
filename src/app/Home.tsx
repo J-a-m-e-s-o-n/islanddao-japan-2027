@@ -4,7 +4,7 @@ import { Activity } from './Info.tsx';
 import { Badges, useNames, usePeople, useTrip } from './ui.tsx';
 
 export default function Home() {
-  const { trip, me, today, go, openIdea } = useTrip();
+  const { trip, me, today, go, openIdea, open } = useTrip();
   const { name } = usePeople();
   const names = useNames();
   const todo = nudges(trip, me!, today);
@@ -72,7 +72,7 @@ export default function Home() {
         <section className="panel">
           <h2>All here together</h2>
           {trip.person.length < 2 ? (
-            <p className="quiet">You're the only one here so far. Send your friends this site's address and the passcode.</p>
+            <p className="quiet">You're the only one here so far. Send your friends this site's address{open ? '' : ' and the passcode'}.</p>
           ) : together.length > 0 ? (
             <p className="big-line">{runs(together)}<small>{together.length} {together.length === 1 ? 'day' : 'days'}. Good for the big group plans.</small></p>
           ) : (

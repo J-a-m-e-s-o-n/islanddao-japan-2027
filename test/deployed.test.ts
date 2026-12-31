@@ -112,9 +112,28 @@ describe('deployed build', { skip }, () => {
     }
   });
 
+  it('is open to anyone when there is no passcode', async () => {
+    const open = await deploy({ KV_REST_API_URL: redis.url, KV_REST_API_TOKEN: redis.token, VERCEL_ENV: 'development' });
+    try {
+      const put = await open.call('PUT', '/api/items/person/kai', {}, { name: 'Kai', line: 1 });
+      assert.equal(put.status, 200, await put.clone().text());
+      const got = await (await open.call('GET', '/api/trip')).json();
+      assert.equal(got.open, true);
+      assert.deepEqual(got.items.map((i: { id: string }) => i.id), ['kai']);
+      // An old passcode left in somebody's settings doesn't shut them out.
+      assert.equal((await open.call('GET', '/api/trip', bearer)).status, 200);
+      assert.equal((await open.call('GET', got.feed)).status, 200);
+      assert.equal((await open.call('DELETE', '/api/items/person/kai', {}, {})).status, 200);
+      // A page on another site can't get permission to write.
+      const ask = await open.call('OPTIONS', '/api/items/person/kai', { origin: 'https://elsewhere.example', 'access-control-request-method': 'PUT' });
+      assert.equal(ask.headers.get('access-control-allow-origin'), null);
+    } finally {
+      open.stop();
+    }
+  });
+
   it('stays shut when it is not set up properly', async () => {
     const cases: [Record<string, string>, RegExp][] = [
-      [{ KV_REST_API_URL: redis.url, KV_REST_API_TOKEN: redis.token }, /TRIP_PASSCODE is not set/],
       [{ TRIP_PASSCODE: 'short', KV_REST_API_URL: redis.url, KV_REST_API_TOKEN: redis.token }, /too short/],
       [{ TRIP_PASSCODE: CODE }, /No database/],
       [{ TRIP_PASSCODE: '東京でラーメンを食べよう', KV_REST_API_URL: redis.url, KV_REST_API_TOKEN: redis.token }, /plain English/],

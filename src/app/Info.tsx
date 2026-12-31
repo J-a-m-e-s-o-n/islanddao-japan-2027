@@ -7,7 +7,7 @@ import { Badge, Badges, Field, Linked, PersonSelect, read, SaveForm, Sheet, useF
 type Editing = { kind: 'travel' | 'stay' | 'note' | 'person'; id?: string } | null;
 
 export default function Info() {
-  const { trip, me, feed, del, put, setMe, signOut, items, setToast } = useTrip();
+  const { trip, me, feed, open, del, put, setMe, signOut, items, setToast } = useTrip();
   const { name } = usePeople();
   const [editing, setEditing] = useState<Editing>(null);
   const origin = typeof location === 'undefined' ? '' : location.origin;
@@ -83,7 +83,7 @@ export default function Info() {
 
         <section className="panel">
           <h2>Invite and agents</h2>
-          <p className="quiet">Share the site address and passcode with the group. To let Claude or another agent edit the plan, point it at the repo's AGENTS.md.</p>
+          <p className="quiet">{open ? 'Anyone with the site address can see and change the trip, so keep it in the group.' : 'Share the site address and passcode with the group.'} To let Claude or another agent edit the plan, point it at the repo's AGENTS.md.</p>
           <p className="btns">
             <button type="button" className="btn" onClick={() => copy(origin, 'Site address')}>Copy site address</button>
             <button type="button" className="btn btn-quiet" onClick={() => {
@@ -93,7 +93,7 @@ export default function Info() {
               a.click();
               setTimeout(() => URL.revokeObjectURL(a.href), 2000);
             }}>Download a backup</button>
-            <button type="button" className="btn btn-quiet" onClick={signOut}>Sign out</button>
+            {!open && <button type="button" className="btn btn-quiet" onClick={signOut}>Sign out</button>}
           </p>
         </section>
       </div>
@@ -158,7 +158,7 @@ function Editor({ kind, id, onDone, put, del }: NonNullable<Editing> & { onDone:
             <Field label="Area or address"><input name="area" maxLength={120} defaultValue={cur?.area} /></Field>
             <Field label="Link"><input type="url" name="link" placeholder="https://" defaultValue={cur?.link} /></Field>
             <fieldset className="field"><legend className="field-label">Who's staying</legend><div className="checks">{trip.person.map((p) => <label key={p.id}><input type="checkbox" name="people" value={p.id} defaultChecked={cur ? cur.people?.includes(p.id) : true} /><span>{p.name}</span></label>)}</div></fieldset>
-            <Field label="Notes" hint="Everyone with the passcode can read this. Keep door codes in the group chat."><textarea name="notes" rows={3} maxLength={1000} defaultValue={cur?.notes} /></Field>
+            <Field label="Notes" hint="Everyone on the trip can read this. Keep door codes in the group chat."><textarea name="notes" rows={3} maxLength={1000} defaultValue={cur?.notes} /></Field>
           </>
         )}
         {kind === 'note' && (

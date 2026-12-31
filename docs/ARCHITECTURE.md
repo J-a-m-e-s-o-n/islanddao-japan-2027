@@ -54,14 +54,16 @@ in production, and a JSON file in `.data/` for `pnpm dev`.
 
 ## Access
 
-`src/server/auth.ts`. One shared passcode: people swap it for a cookie, agents
+`src/server/auth.ts`. `TRIP_PASSCODE` is optional. Without it the site is open:
+anyone with the address can read and change everything. The rest of this section
+is about when it's set. One shared passcode: people swap it for a cookie, agents
 send it as a bearer token. It proves someone is in the group, not which person
 they are. The name on a change is taken on trust.
 
 - ⚠️ **Every API route calls `gate`** before touching data, apart from signing in
   and the calendar feed, whose address contains its own secret.
 - The page is public and static, so it must never contain trip data.
-- With a missing or short passcode, everything is refused.
+- With a passcode that's too short, everything is refused.
 - Twenty wrong guesses block that address for ten minutes, counted before
   they're checked. Agents and sign-ins are counted apart.
 - Cookie writes need an `x-trip` header, which other sites can't send.
