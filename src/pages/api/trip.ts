@@ -1,5 +1,5 @@
 import { feedToken, gate, json, route } from '../../server/auth.ts';
-import { getStore } from '../../server/config.ts';
+import { getStore, passcode } from '../../server/config.ts';
 import { readAll } from '../../server/items.ts';
 
 export const prerender = false;
@@ -13,5 +13,5 @@ export const GET = route(async (ctx) => {
   const rev = await store.rev();
   if (ctx.url.searchParams.get('rev') === String(rev)) return json({ rev });
   const [items, log] = await Promise.all([readAll(store), store.log(80)]);
-  return json({ rev, items, log, feed: `/api/calendar/${feedToken()}.ics` });
+  return json({ rev, items, log, feed: `/api/calendar/${feedToken()}.ics`, open: passcode() === null });
 });

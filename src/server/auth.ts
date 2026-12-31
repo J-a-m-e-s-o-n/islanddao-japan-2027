@@ -1,5 +1,5 @@
 /**
- * One shared passcode for the group.
+ * Who gets in. With no passcode set, everyone with the address does. With one:
  *
  * People type it once and get a cookie; agents and the CLI send it as a bearer
  * token. It proves "you're one of us", not which one: who you are is a name you
@@ -25,7 +25,7 @@ export const json = (body: unknown, status = 200, headers: Record<string, string
  */
 let derived: { code: string; key: Buffer } | null = null;
 function tokenFor(purpose: string): string {
-  const code = passcode();
+  const code = passcode() ?? '';
   if (derived?.code !== code) derived = { code, key: scryptSync(code, 'islanddao-japan-2027', 32) };
   return createHmac('sha256', derived.key).update(purpose).digest('base64url');
 }
@@ -41,6 +41,7 @@ export const isFeedToken = (t: string): boolean => same(t, feedToken());
 /** Checks a typed or sent passcode, slowing down anyone who keeps guessing. */
 async function checkCode(ctx: APIContext, attempt: string, via: 'join' | 'agent'): Promise<Response | null> {
   const code = passcode();
+  if (code === null) return null;
   // Counted apart, so somebody's agent with an old passcode can't lock
   // everyone on the same wifi out of the site.
   const key = `${via}:${ctx.clientAddress}`;
@@ -77,6 +78,9 @@ export const leave = (ctx: APIContext): Response => {
 
 /** Null when allowed in, otherwise the response to send. */
 export async function gate(ctx: APIContext): Promise<Response | null> {
+  // Open. Browsers won't send another site's PUT or DELETE here without asking
+  // first, and we never say yes, so there's nothing else to check.
+  if (passcode() === null) return null;
   const bearer = /^Bearer (.+)$/i.exec(ctx.request.headers.get('authorization') ?? '')?.[1];
   if (bearer) return checkCode(ctx, bearer, 'agent');
   const cookie = ctx.cookies.get(COOKIE)?.value;

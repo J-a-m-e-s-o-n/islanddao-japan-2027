@@ -13,13 +13,12 @@ A shared trip planner for a few friends going to
 - **To-do and Money:** who's doing what, and who owes whom, in yen.
 - **Home:** what's next, and what's waiting on *you*, so nobody has to chase.
 
-The trip itself is behind a passcode and stored in a private database. **This
-repo is public and holds only the code**, so please don't put names, plans or the
-passcode in it.
+The trip itself is stored in a private database. **This repo is public and holds
+only the code**, so please don't put names, plans or the site's address in it.
 
 ## I'm on the trip
 
-1. Open the site, type the group passcode, and pick your name or add yourself.
+1. Open the site and pick your name, or add yourself.
 2. Go to **Days** and set when you're in town. Everything else builds on that.
 3. Vote on **Ideas**, and add your own.
 
@@ -34,9 +33,9 @@ Your agent can read and change the same live plan. Paste this:
 > AGENTS.md to set up. I'm on this trip. Tell me what's planned and what's
 > waiting on me.
 
-It will ask you to put the site address, passcode and your name in a file called
-`.env`. Type those in yourself instead of pasting the passcode into the chat.
-Then ask for things like:
+It will need the site address and your name. If your site has a passcode, type it
+into the file called `.env` yourself instead of pasting it into the chat. Then ask
+for things like:
 
 - "I'm in Tokyo March 3 to 15, maybe until the 17th."
 - "Find three good ramen places near Shibuya. I'll tell you which to add."
@@ -49,24 +48,25 @@ Then ask for things like:
    the build settings alone.
 2. In the project, open **Storage** and add **Upstash Redis**. The free plan is
    plenty for a small group. Connect it to the project.
-3. In **Settings → Environment Variables**, add `TRIP_PASSCODE`: at least 10
-   characters in plain English letters, numbers or symbols, and not something
-   guessable like the event's name. A few random words work well.
+3. Optional: to put the trip behind a passcode, add `TRIP_PASSCODE` in
+   **Settings → Environment Variables**. At least 10 characters in plain English
+   letters, numbers or symbols. A few random words work well.
 4. **Redeploy**, so the settings take effect. Then open the site, join, and send
-   your friends the address and passcode.
+   your friends the address.
 
-Until the passcode and database are both there, the site refuses to open and
+Until the database is there, the site refuses to open and
 tells you what's missing. Leave Vercel's "Automatically expose System Environment
 Variables" setting on, which is the default.
 
 **Good to know**
 
 - Preview deployments keep their own separate practice data.
-- Changing `TRIP_PASSCODE` and redeploying signs everyone out and changes the
-  calendar address. Do that if the passcode gets out.
+- Without `TRIP_PASSCODE`, anyone who has or guesses the address can see and
+  change everything. Adding or changing it and redeploying signs everyone out and
+  changes the calendar address.
 - **Info → Download a backup** saves everything as a file. Worth doing before the
   trip.
-- Everyone with the passcode can see and change everything. There are no separate
+- Everyone who gets in can see and change everything. There are no separate
   accounts, so keep door codes, passport details and wallet addresses out of it.
 
 ## Working on the site
@@ -83,7 +83,7 @@ pnpm install
 pnpm dev
 ```
 
-Then open http://localhost:4321 and use the passcode `tokyo-dev`. It keeps a
+Then open http://localhost:4321. It keeps a
 practice trip on your computer. `pnpm check` runs the type check, build and
 tests, and has to pass before a pull request is merged. Some tests need
 `redis-server` and are skipped without it. How it fits together is in

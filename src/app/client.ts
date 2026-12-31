@@ -17,6 +17,8 @@ interface Snapshot {
   items: Item[];
   log: LogEntry[];
   feed: string;
+  /** No passcode: anyone with the address is in. */
+  open?: boolean;
 }
 export interface Toast {
   text: string;
@@ -336,7 +338,7 @@ export function useTripData() {
   const trip = useMemo(() => toTrip(snap?.items ?? []), [snap?.items]);
 
   return {
-    phase, problem, offline, trip, items: snap?.items ?? [], log: snap?.log ?? [], feed: snap?.feed ?? '',
+    phase, problem, offline, trip, items: snap?.items ?? [], log: snap?.log ?? [], feed: snap?.feed ?? '', open: snap?.open ?? false,
     me, setMe, put, del, restore, erase, refresh, signedIn, signOut, toast, setToast,
   };
 }
